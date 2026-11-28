@@ -1,0 +1,39 @@
+{
+  "version": "1.0.0",
+  "date": "2026-11-28",
+  "platforms": {
+    "android": {
+      "id": "android",
+      "label": "Android",
+      "extension": ".apk",
+      "fileName": "Masrofat-Android.apk",
+      "url": "/downloads/Masrofat-Android.apk",
+      "sizeBytes": 3500453,
+      "sizeFormatted": "3.34 MB",
+      "sha256": "fd1658466a97d68ee77e59d1607ccd3c779ea2b261ce141a8caeab740db8b537",
+      "available": true
+    },
+    "windows": {
+      "id": "windows",
+      "label": "Windows",
+      "extension": ".exe",
+      "fileName": "Masrofat-Windows-Portable.exe",
+      "url": "/downloads/Masrofat-Windows-Portable.exe",
+      "sizeBytes": 110645750,
+      "sizeFormatted": "105.52 MB",
+      "sha256": "d354b39bd0e6d2201f13ea76095a87e4345227fdc6d379b323ed574b8709c8ed",
+      "available": true
+    },
+    "linux": {
+      "id": "linux",
+      "label": "Linux",
+      "extension": ".AppImage",
+      "fileName": "Masrofat-Linux.AppImage",
+      "url": "/downloads/Masrofat-Linux.AppImage",
+      "sizeBytes": 126139388,
+      "sizeFormatted": "120.30 MB",
+      "sha256": "d585810f77187f5507e92b8da2b6ee0e32ee002de6c80fc90b108b235b9aef72",
+      "available": true
+    }
+  }
+}
