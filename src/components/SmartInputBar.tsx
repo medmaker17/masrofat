@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -12,7 +12,13 @@ import {
   X,
 } from 'lucide-react';
 import { parseDarijaTransaction } from '@/lib/ai/darija-engine';
-import { parseSmartInput } from '@/lib/local-runtime/client';
+import type { AIMode } from '@/lib/ai/ollama-provider';
+import {
+  getAiStatus,
+  getSavedAiPrefs,
+  parseSmartInput,
+  saveAiPrefs,
+} from '@/lib/local-runtime/client';
 import type {
   Category,
   Outing,
@@ -81,9 +87,30 @@ export function SmartInputBar({
   const [error, setError] = useState<string | null>(null);
   const [rawInput, setRawInput] = useState('');
   const [provider, setProvider] = useState<'local-darija' | 'ollama'>('local-darija');
+  const [modelUsed, setModelUsed] = useState<string>('');
+  const [latencyMs, setLatencyMs] = useState<number>(0);
+  const [aiMode, setAiMode] = useState<AIMode>('auto');
+  const [ollamaInfo, setOllamaInfo] = useState<{ available: boolean; model: string }>({
+    available: false,
+    model: '',
+  });
   const [clarificationQuestion, setClarificationQuestion] = useState<string | null>(null);
   const [clarificationOptions, setClarificationOptions] = useState<string[]>([]);
   const [draftItems, setDraftItems] = useState<EditableParsedItem[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const saved = getSavedAiPrefs();
+    setAiMode(saved.mode);
+    getAiStatus(saved.model || undefined).then((st) => {
+      if (active) {
+        setOllamaInfo({ available: st.available, model: st.model });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOnline]);
 
   const defaultWallet = useMemo(() => {
     return (
@@ -148,10 +175,12 @@ export function SmartInputBar({
     setParsing(true);
 
     try {
-      const data = await parseSmartInput(trimmed, getTodayISO());
+      const data = await parseSmartInput(trimmed, getTodayISO(), { mode: aiMode });
       if (data) {
         setRawInput(data.rawInput || trimmed);
         setProvider(data.provider || 'local-darija');
+        setModelUsed(data.modelUsed || '');
+        setLatencyMs(data.latencyMs || 0);
         setClarificationQuestion(
           data.needsClarification ? data.clarificationQuestion || 'يرجى مراجعة التفاصيل' : null
         );
@@ -182,6 +211,8 @@ export function SmartInputBar({
 
       setRawInput(trimmed);
       setProvider('local-darija');
+      setModelUsed('local-darija');
+      setLatencyMs(0);
       setClarificationQuestion(
         localResult.needsClarification
           ? localResult.clarificationQuestion || 'يرجى مراجعة التفاصيل'
@@ -326,6 +357,41 @@ export function SmartInputBar({
   return (
     <section className="space-y-3" aria-label="الإدخال الذكي بالدارجة">
       <form onSubmit={handleSubmit} className="ledger-card rounded-2xl p-3 sm:p-4">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                ollamaInfo.available && aiMode !== 'local-only'
+                  ? 'bg-[var(--accent)]'
+                  : 'bg-[var(--text-muted)]'
+              }`}
+              aria-hidden="true"
+            />
+            {ollamaInfo.available && aiMode !== 'local-only' ? (
+              <span>
+                Ollama متصل (<bdi dir="ltr" className="font-mono-num">{ollamaInfo.model}</bdi>)
+              </span>
+            ) : (
+              <span>محرك الدارجة المحلي</span>
+            )}
+          </div>
+
+          <select
+            value={aiMode}
+            onChange={(e) => {
+              const next = e.target.value as AIMode;
+              setAiMode(next);
+              saveAiPrefs({ mode: next });
+            }}
+            aria-label="وضع الذكاء الاصطناعي"
+            className="ledger-input h-7 px-2 rounded-md text-xs"
+          >
+            <option value="auto">هجين ذكي (تلقائي)</option>
+            <option value="ollama-first">Ollama أولاً</option>
+            <option value="local-only">محلي سريع فقط</option>
+          </select>
+        </div>
+
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           <div className="relative flex-1 flex items-center">
             <Sparkles
@@ -385,9 +451,18 @@ export function SmartInputBar({
               <span className="text-sm font-medium text-[var(--text-primary)]">
                 مراجعة وتأكيد ({draftItems.length})
               </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--bg-raised)] text-xs text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--bg-raised)] text-xs text-[var(--text-secondary)]">
                 <Cpu size={14} strokeWidth={1.5} />
-                {provider === 'ollama' ? 'Ollama محلي' : 'محرك الدارجة المحلي'}
+                <span>
+                  {provider === 'ollama'
+                    ? `Ollama (${modelUsed || ollamaInfo.model || 'محلي'})`
+                    : 'محرك الدارجة المحلي'}
+                </span>
+                {latencyMs > 0 && (
+                  <bdi dir="ltr" className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                    {(latencyMs / 1000).toFixed(1)}s
+                  </bdi>
+                )}
               </span>
             </div>
 

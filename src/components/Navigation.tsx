@@ -2,6 +2,7 @@
 
 import React from 'react';
 import {
+  Bot,
   Compass,
   LayoutDashboard,
   ListOrdered,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { User } from '@/types';
 
-export type NavTab = 'dashboard' | 'outings' | 'budgets' | 'ledger' | 'settings';
+export type NavTab = 'dashboard' | 'assistant' | 'outings' | 'budgets' | 'ledger' | 'settings';
 
 export const NAV_ITEMS: Array<{
   id: NavTab;
@@ -21,6 +22,7 @@ export const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
 }> = [
   { id: 'dashboard', label: 'لوحة التحكم', shortLabel: 'الرئيسية', icon: LayoutDashboard },
+  { id: 'assistant', label: 'المساعد الذكي', shortLabel: 'المساعد', icon: Bot },
   { id: 'outings', label: 'الخرجات', shortLabel: 'الخرجات', icon: Compass },
   { id: 'budgets', label: 'الميزانيات والمتكررة', shortLabel: 'الميزانيات', icon: PieChart },
   { id: 'ledger', label: 'سجل العمليات', shortLabel: 'السجل', icon: ListOrdered },

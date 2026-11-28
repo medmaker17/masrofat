@@ -39,6 +39,7 @@ import type {
   Wallet,
   WalletType,
 } from '@/types';
+import { AiAssistantView } from '@/components/AiAssistantView';
 import { AuthScreen } from '@/components/AuthScreen';
 import { BudgetsView } from '@/components/BudgetsView';
 import { DashboardView } from '@/components/DashboardView';
@@ -458,6 +459,17 @@ export function MasrofatApp() {
                 periodRange={periodRange}
                 onNavigateLedger={() => setActiveTab('ledger')}
                 onNavigateBudgets={() => setActiveTab('budgets')}
+              />
+            )}
+
+            {activeTab === 'assistant' && (
+              <AiAssistantView
+                wallets={wallets}
+                categories={categories}
+                transactions={transactions}
+                budgets={budgets}
+                outings={outings}
+                isOnline={isOnline}
               />
             )}
 

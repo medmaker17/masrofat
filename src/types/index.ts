@@ -140,6 +140,8 @@ export interface AIParseResult {
   clarificationQuestion?: string;
   clarificationOptions?: string[];
   provider: 'local-darija' | 'ollama';
+  modelUsed?: string;
+  latencyMs?: number;
   rawInput: string;
 }
 

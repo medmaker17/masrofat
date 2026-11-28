@@ -9,6 +9,15 @@ import {
   getPendingCount,
 } from '../offline/sync-queue';
 import type { InsightsReport } from '../ai/insights-engine';
+import {
+  chatWithFinancialAI,
+  checkOllamaStatus,
+  parseWithLocalAI,
+  type AIMode,
+  type FinancialChatContext,
+  type FinancialChatReply,
+  type OllamaStatus,
+} from '../ai/ollama-provider';
 import type {
   AIParseResult,
   BootstrapData,
@@ -617,8 +626,57 @@ export async function importBackup(rawText: string, format: 'json' | 'csv'): Pro
   await localImportBackup(rawText, format);
 }
 
-export async function parseSmartInput(text: string, date?: string): Promise<AIParseResult | null> {
+export function getSavedAiPrefs(): { mode: AIMode; model: string } {
+  if (typeof window === 'undefined') {
+    return { mode: 'auto', model: '' };
+  }
+  try {
+    const modeRaw = localStorage.getItem('masrofat_ai_mode');
+    const mode: AIMode =
+      modeRaw === 'ollama-first' || modeRaw === 'local-only' || modeRaw === 'auto'
+        ? modeRaw
+        : 'auto';
+    const model = localStorage.getItem('masrofat_ai_model') || '';
+    return { mode, model };
+  } catch {
+    return { mode: 'auto', model: '' };
+  }
+}
+
+export function saveAiPrefs(prefs: { mode?: AIMode; model?: string }): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (prefs.mode) localStorage.setItem('masrofat_ai_mode', prefs.mode);
+    if (prefs.model !== undefined) localStorage.setItem('masrofat_ai_model', prefs.model);
+  } catch {
+    // ignore
+  }
+}
+
+export async function parseSmartInput(
+  text: string,
+  date?: string,
+  options?: { mode?: AIMode; model?: string }
+): Promise<AIParseResult | null> {
+  const saved = getSavedAiPrefs();
+  const mode = options?.mode || saved.mode;
+  const model = options?.model !== undefined ? options.model : saved.model;
+
   if (isStandaloneMode()) {
+    if (mode !== 'local-only' && (typeof navigator === 'undefined' || navigator.onLine)) {
+      try {
+        const res = await parseWithLocalAI(text, { mode, preferredModel: model || undefined });
+        return {
+          ...res,
+          clarificationOptions: res.clarificationOptions?.map((o) =>
+            typeof o === 'string' ? o : o.label || o.value
+          ),
+          rawInput: res.rawText,
+        };
+      } catch {
+        // fallback to local Darija
+      }
+    }
     return localParseDarija(text, date);
   }
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -629,7 +687,7 @@ export async function parseSmartInput(text: string, date?: string): Promise<AIPa
     const res = await fetch('/api/ai/parse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, date }),
+      body: JSON.stringify({ text, date, mode, model: model || undefined }),
     });
     if (res.status === 404) {
       setDetectedStaticExport(true);
@@ -674,40 +732,122 @@ export async function getInsights(month?: string): Promise<InsightsReport> {
   return (await res.json()) as InsightsReport;
 }
 
-export async function getAiStatus(): Promise<{
-  available: boolean;
-  baseUrl: string;
-  model: string;
-  localEngineActive: boolean;
-}> {
-  if (isStandaloneMode() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+export async function getAiStatus(preferredModel?: string): Promise<OllamaStatus> {
+  const modelArg = preferredModel || getSavedAiPrefs().model || undefined;
+
+  if (isStandaloneMode()) {
+    return checkOllamaStatus(modelArg, true);
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
       available: false,
       baseUrl: 'http://127.0.0.1:11434',
-      model: 'qwen2.5:3b',
+      model: modelArg || 'qwen2.5-coder:1.5b',
+      configuredModel: 'qwen2.5-coder:1.5b',
+      installedModels: [],
       localEngineActive: true,
     };
   }
   try {
-    const res = await fetch('/api/ai/status');
+    const qs = modelArg ? `?model=${encodeURIComponent(modelArg)}` : '';
+    const res = await fetch(`/api/ai/status${qs}`, { cache: 'no-store' });
     if (res.status === 404) {
       setDetectedStaticExport(true);
-      return {
-        available: false,
-        baseUrl: 'http://127.0.0.1:11434',
-        model: 'qwen2.5:3b',
-        localEngineActive: true,
-      };
+      return checkOllamaStatus(modelArg, true);
     }
     if (!res.ok) throw new Error('status failed');
-    return await res.json();
+    return (await res.json()) as OllamaStatus;
   } catch {
     return {
       available: false,
       baseUrl: 'http://127.0.0.1:11434',
-      model: 'qwen2.5:3b',
+      model: modelArg || 'qwen2.5-coder:1.5b',
+      configuredModel: 'qwen2.5-coder:1.5b',
+      installedModels: [],
       localEngineActive: true,
     };
+  }
+}
+
+export async function testAiConnection(model?: string): Promise<{
+  status: OllamaStatus;
+  sample: { input: string; provider: string; modelUsed: string; latencyMs: number; itemsCount: number };
+}> {
+  const modelArg = model || getSavedAiPrefs().model || undefined;
+  const sampleText = 'اليوم شريت قهوة بـ 100 دج وخبز بـ 20 دج';
+
+  if (isStandaloneMode()) {
+    const status = await checkOllamaStatus(modelArg, true);
+    const parsed = await parseWithLocalAI(sampleText, {
+      mode: 'ollama-first',
+      preferredModel: status.model,
+    });
+    return {
+      status,
+      sample: {
+        input: sampleText,
+        provider: parsed.provider,
+        modelUsed: parsed.modelUsed || status.model,
+        latencyMs: parsed.latencyMs || 0,
+        itemsCount: parsed.items.length,
+      },
+    };
+  }
+
+  const res = await fetch('/api/ai/status', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: modelArg, text: sampleText }),
+  });
+  if (!res.ok) {
+    throw new Error('تعذر اختبار الاتصال بخادم Ollama');
+  }
+  return res.json();
+}
+
+export async function askFinancialAssistant(
+  question: string,
+  fallbackContext: FinancialChatContext,
+  options?: { model?: string; mode?: AIMode }
+): Promise<FinancialChatReply> {
+  const saved = getSavedAiPrefs();
+  const mode = options?.mode || saved.mode;
+  const model = options?.model !== undefined ? options.model : saved.model;
+
+  if (isStandaloneMode() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return chatWithFinancialAI(question, fallbackContext, {
+      preferredModel: model || undefined,
+      mode,
+    });
+  }
+
+  try {
+    const res = await fetch('/api/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question,
+        month: fallbackContext.month,
+        model: model || undefined,
+        mode,
+      }),
+    });
+    if (res.status === 404) {
+      setDetectedStaticExport(true);
+      return chatWithFinancialAI(question, fallbackContext, {
+        preferredModel: model || undefined,
+        mode,
+      });
+    }
+    if (!res.ok) {
+      throw new Error('Chat failed');
+    }
+    return (await res.json()) as FinancialChatReply;
+  } catch {
+    return chatWithFinancialAI(question, fallbackContext, {
+      preferredModel: model || undefined,
+      mode: 'local-only',
+    });
   }
 }
 

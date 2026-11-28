@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
   if (auth.errorResponse) return auth.errorResponse;
   const { user } = auth;
 
-  let body: { text?: string; date?: string };
+  let body: { text?: string; date?: string; mode?: 'auto' | 'ollama-first' | 'local-only'; model?: string };
   try {
     body = await req.json();
   } catch {
@@ -17,6 +17,11 @@ export async function POST(req: NextRequest) {
   }
 
   const text = typeof body.text === 'string' ? body.text.trim() : '';
+  const mode =
+    body.mode === 'ollama-first' || body.mode === 'local-only' || body.mode === 'auto'
+      ? body.mode
+      : 'auto';
+  const preferredModel = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
   if (!text) {
     return NextResponse.json({ error: 'يرجى إدخال نص المعاملة' }, { status: 400 });
   }
@@ -63,6 +68,14 @@ export async function POST(req: NextRequest) {
       (c) => normalizeArabic(c.name).toLowerCase() === normTarget && (type === 'transfer' || c.type === type)
     );
     if (exact) return exact.id;
+    const partial = categoryRows.find((c) => {
+      const normCat = normalizeArabic(c.name).toLowerCase();
+      return (
+        (type === 'transfer' || c.type === type) &&
+        (normCat.includes(normTarget) || normTarget.includes(normCat))
+      );
+    });
+    if (partial) return partial.id;
     const anyType = categoryRows.find((c) => normalizeArabic(c.name).toLowerCase() === normTarget);
     return anyType ? anyType.id : null;
   };
@@ -78,6 +91,8 @@ export async function POST(req: NextRequest) {
     userRules,
     knownWallets: walletRows.map((w) => w.name),
     knownCategories: categoryRows.map((c) => c.name),
+    mode,
+    preferredModel,
   });
 
   const enrichedItems = result.items.map((item) => ({

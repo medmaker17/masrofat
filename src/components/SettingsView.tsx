@@ -12,10 +12,14 @@ import {
   Upload,
   Wallet as WalletIcon,
 } from 'lucide-react';
+import type { AIMode, OllamaStatus } from '@/lib/ai/ollama-provider';
 import {
   getAiStatus,
+  getSavedAiPrefs,
   getSyncServerUrl,
+  saveAiPrefs,
   setSyncServerUrl,
+  testAiConnection,
 } from '@/lib/local-runtime/client';
 import {
   downloadBackupFile,
@@ -117,7 +121,11 @@ export function SettingsView({
   const [backupError, setBackupError] = useState<string | null>(null);
 
   // Ollama status
-  const [ollamaStatus, setOllamaStatus] = useState<OllamaStatusState | null>(null);
+  const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
+  const [preferredModel, setPreferredModel] = useState('');
+  const [aiMode, setAiMode] = useState<AIMode>('auto');
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<string | null>(null);
 
   // Optional sync server URL
   const [syncUrl, setSyncUrl] = useState('');
@@ -125,8 +133,16 @@ export function SettingsView({
 
   useEffect(() => {
     let active = true;
-    getAiStatus().then((data) => {
-      if (active) setOllamaStatus(data);
+    const saved = getSavedAiPrefs();
+    setAiMode(saved.mode);
+    if (saved.model) setPreferredModel(saved.model);
+
+    getAiStatus(saved.model || undefined).then((data) => {
+      if (!active) return;
+      setOllamaStatus(data);
+      if (!saved.model && data.model) {
+        setPreferredModel(data.model);
+      }
     });
     getSyncServerUrl().then((url) => {
       if (active) setSyncUrl(url);
@@ -135,6 +151,26 @@ export function SettingsView({
       active = false;
     };
   }, [isOnline]);
+
+  async function handleTestOllama() {
+    setTestingAi(true);
+    setAiTestResult(null);
+    try {
+      const res = await testAiConnection(preferredModel || undefined);
+      setOllamaStatus(res.status);
+      if (res.sample.provider === 'ollama') {
+        setAiTestResult(
+          `نجح الاختبار عبر Ollama (${res.sample.modelUsed}) خلال ${(res.sample.latencyMs / 1000).toFixed(1)} ثانية`
+        );
+      } else {
+        setAiTestResult('Ollama غير متاح حالياً — تم التحليل بالمحرك المحلي بنجاح');
+      }
+    } catch {
+      setAiTestResult('تعذر الاتصال بخادم Ollama، المحرك المحلي يعمل كبديل تلقائي');
+    } finally {
+      setTestingAi(false);
+    }
+  }
 
   async function handleSaveSyncUrl(e: React.FormEvent) {
     e.preventDefault();
@@ -546,14 +582,25 @@ export function SettingsView({
         </div>
 
         <div className="ledger-card rounded-2xl p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <Cpu size={18} strokeWidth={1.5} className="text-[var(--accent)]" />
-            <h2 className="text-base font-medium text-[var(--text-primary)]">
-              حالة الذكاء الاصطناعي المحلي
-            </h2>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Cpu size={18} strokeWidth={1.5} className="text-[var(--accent)]" />
+              <h2 className="text-base font-medium text-[var(--text-primary)]">
+                حالة الذكاء الاصطناعي المحلي
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              disabled={testingAi}
+              onClick={handleTestOllama}
+              className="ledger-btn-secondary h-8 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
+            >
+              {testingAi ? 'جاري الاختبار' : 'اختبار Ollama الآن'}
+            </button>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-2 text-sm">
+          <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-2.5 text-sm">
             <div className="flex items-center justify-between">
               <span className="text-[var(--text-secondary)]">محرك الدارجة المحلي</span>
               <span className="text-xs px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -561,9 +608,9 @@ export function SettingsView({
               </span>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-secondary)]">
-                نموذج Ollama (<bdi dir="ltr">{ollamaStatus?.model || 'qwen2.5:3b'}</bdi>)
+                خادم Ollama (<bdi dir="ltr">{ollamaStatus?.model || 'qwen2.5-coder:1.5b'}</bdi>)
               </span>
               <span
                 className={`text-xs px-2 py-0.5 rounded ${
@@ -575,7 +622,56 @@ export function SettingsView({
                 {ollamaStatus?.available ? 'متصل' : 'غير متصل (الاعتماد على المحرك المحلي)'}
               </span>
             </div>
+
+            {ollamaStatus && ollamaStatus.installedModels.length > 0 && (
+              <div className="pt-2 border-t border-[var(--hairline)] grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-[var(--text-muted)] mb-1">
+                    النموذج المستخدم ({ollamaStatus.installedModels.length} مثبت)
+                  </label>
+                  <select
+                    value={preferredModel || ollamaStatus.model}
+                    onChange={(e) => {
+                      setPreferredModel(e.target.value);
+                      saveAiPrefs({ model: e.target.value });
+                    }}
+                    className="ledger-input w-full h-9 px-2.5 rounded-lg text-xs font-mono-num"
+                  >
+                    {ollamaStatus.installedModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-[var(--text-muted)] mb-1">
+                    وضع التشغيل
+                  </label>
+                  <select
+                    value={aiMode}
+                    onChange={(e) => {
+                      const next = e.target.value as AIMode;
+                      setAiMode(next);
+                      saveAiPrefs({ mode: next });
+                    }}
+                    className="ledger-input w-full h-9 px-2.5 rounded-lg text-xs"
+                  >
+                    <option value="auto">هجين ذكي (تلقائي)</option>
+                    <option value="ollama-first">Ollama أولاً</option>
+                    <option value="local-only">محلي سريع فقط</option>
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
+
+          {aiTestResult && (
+            <div className="p-2.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs">
+              {aiTestResult}
+            </div>
+          )}
         </div>
       </section>
 

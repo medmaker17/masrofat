@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { parseDarijaTransaction } from '../src/lib/ai/darija-engine';
-import { parseWithLocalAI } from '../src/lib/ai/ollama-provider';
+import {
+  chatWithFinancialAI,
+  checkOllamaStatus,
+  clearOllamaCacheForTests,
+  parseWithLocalAI,
+} from '../src/lib/ai/ollama-provider';
 import { generateArabicInsights } from '../src/lib/ai/insights-engine';
 
 describe('Algerian Darija & Arabic NLP Parser (Tier 1)', () => {
@@ -175,6 +180,7 @@ describe('Algerian Darija & Arabic NLP Parser (Tier 1)', () => {
 
 describe('Local Ollama Provider + Fallback (Tier 2)', () => {
   afterEach(() => {
+    clearOllamaCacheForTests();
     vi.restoreAllMocks();
   });
 
@@ -186,9 +192,16 @@ describe('Local Ollama Provider + Fallback (Tier 2)', () => {
     expect(res.items[0].amount).toBe(450);
   });
 
-  it('uses Ollama response when available and valid for low-confidence input', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
+  it('auto-selects installed Ollama model and uses Ollama response when available', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/tags')) {
+        return new Response(
+          JSON.stringify({ models: [{ name: 'qwen2.5-coder:1.5b' }, { name: 'qwen3.5:27b' }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
         JSON.stringify({
           response: JSON.stringify({
             needsClarification: false,
@@ -203,11 +216,36 @@ describe('Local Ollama Provider + Fallback (Tier 2)', () => {
           }),
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
-      )
-    );
-    const res = await parseWithLocalAI('شريت حاجة غريبة بـ 450 دج');
+      );
+    });
+
+    const status = await checkOllamaStatus(undefined, true);
+    expect(status.available).toBe(true);
+    expect(status.installedModels).toContain('qwen2.5-coder:1.5b');
+
+    const res = await parseWithLocalAI('شريت حاجة غريبة بـ 450 دج', { mode: 'ollama-first' });
     expect(res.provider).toBe('ollama');
     expect(res.items[0].categoryName).toBe('التسوق');
+  });
+
+  it('answers financial assistant questions locally when Ollama is offline', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('ECONNREFUSED'));
+    const reply = await chatWithFinancialAI(
+      'وين راه يروح مصروفي هاد الشهر؟',
+      {
+        totalBalance: 45000,
+        month: '2026-11',
+        monthlyIncome: 50000,
+        monthlyExpense: 5000,
+        topCategories: [{ name: 'مأكولات ومشروبات', amount: 3500 }],
+        budgets: [{ categoryName: 'مأكولات ومشروبات', limit: 10000, spent: 3500 }],
+        activeOutings: [],
+        recentTransactions: [],
+      },
+      { mode: 'auto' }
+    );
+    expect(reply.provider).toBe('local-darija');
+    expect(reply.reply).toContain('مأكولات ومشروبات');
   });
 });
 
