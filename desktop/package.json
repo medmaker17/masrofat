@@ -1,0 +1,39 @@
+{
+  "name": "masrofat-desktop",
+  "version": "1.0.0",
+  "description": "Masrofat Desktop Application",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:linux": "electron-builder --linux AppImage",
+    "build:win": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dz.masrofat.app",
+    "productName": "Masrofat",
+    "files": [
+      "main.js",
+      "preload.js",
+      "app-web/**/*"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Finance",
+      "icon": "../assets/icon-512.png"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "../assets/icon-512.png",
+      "signAndEditExecutable": false
+    }
+  }
+}

@@ -1,0 +1,46 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases & user data
+data/
+*.db
+*.sqlite*
+
+# Signing keys & certificates
+.local-signing/
+*.keystore
+*.jks
+
+# Release binaries & generated downloads
+releases/
+public/downloads/*.apk
+public/downloads/*.exe
+public/downloads/*.AppImage
+
+# Static exports & standalone build staging
+out-app/
+dist-website/
+.standalone-build/
+
+# Desktop (Electron) build & dependencies
+desktop/dist/
+desktop/app-web/
+desktop/node_modules/
+
+# Android build & Gradle cache
+android/app/build/
+android/.gradle/
+
+# Node.js & Next.js
+node_modules/
+.next/
+tsconfig.tsbuildinfo
+coverage/
+*.log
+
+# Swarm & OS metadata
+.swarm/
+.DS_Store
+Thumbs.db

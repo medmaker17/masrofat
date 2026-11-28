@@ -1,0 +1,541 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { registerOnlineSyncListener } from '@/lib/offline/sync-queue';
+import {
+  createCategory,
+  createOuting,
+  createRecurring,
+  createWallet,
+  deleteCategory,
+  deleteOuting,
+  deleteRecurring,
+  deleteTransaction,
+  deleteWallet,
+  getBootstrapData,
+  getPendingSyncCount,
+  importBackup,
+  isStandaloneMode,
+  logoutUser,
+  processDueRecurring,
+  saveBudget,
+  saveTransactions,
+  syncPendingMutations,
+  toggleRecurring,
+  updateOuting,
+  updateTransaction,
+} from '@/lib/local-runtime/client';
+import type {
+  BootstrapData,
+  Category,
+  CategoryType,
+  Outing,
+  RecurringExpense,
+  RecurringFrequency,
+  Transaction,
+  TransactionType,
+  User,
+  UserCategoryRule,
+  Wallet,
+  WalletType,
+} from '@/types';
+import { AuthScreen } from '@/components/AuthScreen';
+import { BudgetsView } from '@/components/BudgetsView';
+import { DashboardView } from '@/components/DashboardView';
+import { computePeriodRange, getCurrentMonthISO, type PeriodKey } from '@/components/format';
+import { LedgerView } from '@/components/LedgerView';
+import { DesktopSidebar, MobileBottomNav, NAV_ITEMS, type NavTab } from '@/components/Navigation';
+import { OutingsView } from '@/components/OutingsView';
+import { QuickAddModal } from '@/components/QuickAddModal';
+import { SettingsView } from '@/components/SettingsView';
+import { SmartInputBar } from '@/components/SmartInputBar';
+import { TopBar } from '@/components/TopBar';
+
+export function MasrofatApp() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [budgets, setBudgets] = useState<BootstrapData['budgets']>([]);
+  const [outings, setOutings] = useState<Outing[]>([]);
+  const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>([]);
+  const [userRules, setUserRules] = useState<UserCategoryRule[]>([]);
+
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [period, setPeriod] = useState<PeriodKey>('this_month');
+  const [customFrom, setCustomFrom] = useState(`${getCurrentMonthISO()}-01`);
+  const [customTo, setCustomTo] = useState(new Date().toISOString().slice(0, 10));
+
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [isOnline, setIsOnline] = useState(true);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+
+  const periodRange = useMemo(
+    () => computePeriodRange(period, customFrom, customTo),
+    [period, customFrom, customTo]
+  );
+
+  const refreshPendingCount = useCallback(async () => {
+    try {
+      const count = await getPendingSyncCount();
+      setPendingCount(count);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadBootstrap = useCallback(async () => {
+    try {
+      const { data } = await getBootstrapData();
+      if (!data) {
+        setUser(null);
+        setAuthChecked(true);
+        return;
+      }
+      setUser(data.user);
+      setCategories(data.categories);
+      setWallets(data.wallets);
+      setTransactions(data.transactions);
+      setBudgets(data.budgets);
+      setOutings(data.outings);
+      setRecurringExpenses(data.recurringExpenses);
+      setUserRules(data.userCategoryRules || []);
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  const handleSyncNow = useCallback(async () => {
+    if (isStandaloneMode()) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    setIsSyncing(true);
+    try {
+      const remaining = await syncPendingMutations();
+      setPendingCount(remaining);
+      await loadBootstrap();
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [loadBootstrap]);
+
+  useEffect(() => {
+    const currentTheme = document.documentElement.getAttribute('data-theme');
+    if (currentTheme === 'dark' || currentTheme === 'light') {
+      setTheme(currentTheme);
+    }
+    setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+
+    const onOnline = () => {
+      setIsOnline(true);
+      handleSyncNow();
+    };
+    const onOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const unregister = registerOnlineSyncListener(async () => {
+      await refreshPendingCount();
+      await loadBootstrap();
+    });
+
+    refreshPendingCount();
+    loadBootstrap();
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      unregister();
+    };
+  }, [handleSyncNow, loadBootstrap, refreshPendingCount]);
+
+  function toggleTheme() {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      localStorage.setItem('masrofat_theme', next);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleLogout() {
+    await logoutUser();
+    setUser(null);
+    setTransactions([]);
+    setWallets([]);
+    setCategories([]);
+    setBudgets([]);
+    setOutings([]);
+    setRecurringExpenses([]);
+    setUserRules([]);
+  }
+
+  async function handleSaveTransactions(
+    items: Array<{
+      type: TransactionType;
+      amount: number;
+      description: string;
+      categoryId: string | null;
+      walletId: string;
+      toWalletId: string | null;
+      outingId?: string | null;
+      date: string;
+      notes?: string | null;
+      source: 'ai' | 'manual';
+    }>,
+    learnedCorrections: Array<{
+      keyword: string;
+      categoryId: string;
+      type: 'expense' | 'income';
+    }> = []
+  ) {
+    const res = await saveTransactions(items, learnedCorrections, user?.id || '');
+    if (res.offlineQueued && res.optimisticTransactions) {
+      setTransactions((prev) => [...res.optimisticTransactions!, ...prev]);
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleUpdateTransaction(
+    id: string,
+    payload: Partial<{
+      type: TransactionType;
+      amount: number;
+      description: string;
+      categoryId: string | null;
+      walletId: string;
+      toWalletId: string | null;
+      outingId: string | null;
+      date: string;
+      notes: string | null;
+    }>
+  ) {
+    const res = await updateTransaction(id, payload);
+    if (res.offlineQueued) {
+      setTransactions((prev) => prev.map((t) => (t.id === id ? { ...t, ...payload } : t)));
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleDeleteTransaction(id: string) {
+    const res = await deleteTransaction(id);
+    if (res.offlineQueued) {
+      setTransactions((prev) => prev.filter((t) => t.id !== id));
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleCreateOuting(payload: {
+    name: string;
+    budgetAmount: number;
+    date: string;
+    includeInMonthlyBudget: boolean;
+    notes: string | null;
+  }) {
+    const res = await createOuting(payload);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleUpdateOuting(
+    id: string,
+    payload: Partial<{
+      name: string;
+      budgetAmount: number;
+      date: string;
+      includeInMonthlyBudget: boolean;
+      status: 'active' | 'completed';
+      notes: string | null;
+    }>
+  ) {
+    const res = await updateOuting(id, payload);
+    if (res.offlineQueued) {
+      setOutings((prev) => prev.map((o) => (o.id === id ? { ...o, ...payload } : o)));
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleDeleteOuting(id: string) {
+    const res = await deleteOuting(id);
+    if (res.offlineQueued) {
+      setOutings((prev) => prev.filter((o) => o.id !== id));
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleSaveBudget(payload: {
+    month: string;
+    categoryId: string | null;
+    amount: number;
+  }) {
+    const res = await saveBudget(payload);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleCreateRecurring(payload: {
+    name: string;
+    amount: number;
+    type: 'expense' | 'income';
+    categoryId: string | null;
+    walletId: string;
+    frequency: RecurringFrequency;
+    nextDueDate: string;
+  }) {
+    const res = await createRecurring(payload);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleToggleRecurring(id: string, isActive: boolean) {
+    const res = await toggleRecurring(id, isActive);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleDeleteRecurring(id: string) {
+    const res = await deleteRecurring(id);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleProcessDueRecurring(): Promise<number> {
+    const count = await processDueRecurring();
+    await loadBootstrap();
+    return count;
+  }
+
+  async function handleCreateWallet(payload: {
+    name: string;
+    type: WalletType;
+    initialBalance: number;
+  }) {
+    const res = await createWallet(payload);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleDeleteWallet(id: string) {
+    const res = await deleteWallet(id);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleCreateCategory(payload: {
+    name: string;
+    type: CategoryType;
+    color: string;
+  }) {
+    const res = await createCategory(payload);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleDeleteCategory(id: string) {
+    const res = await deleteCategory(id);
+    if (res.offlineQueued) {
+      await refreshPendingCount();
+      return;
+    }
+    await loadBootstrap();
+  }
+
+  async function handleImportBackup(rawText: string, format: 'json' | 'csv') {
+    await importBackup(rawText, format);
+    await loadBootstrap();
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center bg-[var(--bg-page)] text-[var(--text-muted)] text-sm">
+        جاري التحميل
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthScreen
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          loadBootstrap();
+        }}
+      />
+    );
+  }
+
+  const activeNavItem = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+
+  return (
+    <div className="min-h-dvh flex bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
+      <DesktopSidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        user={user}
+        onLogout={handleLogout}
+      />
+
+      <div className="flex-1 min-w-0 flex flex-col pb-24 md:pb-8">
+        <TopBar
+          title={activeNavItem.label}
+          period={period}
+          onPeriodChange={setPeriod}
+          customFrom={customFrom}
+          customTo={customTo}
+          onCustomFromChange={setCustomFrom}
+          onCustomToChange={setCustomTo}
+          isOnline={isOnline}
+          pendingCount={pendingCount}
+          isSyncing={isSyncing}
+          onSyncNow={handleSyncNow}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onQuickAdd={() => setQuickAddOpen(true)}
+        />
+
+        <main className="flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
+          <div className="max-w-[1440px] mx-auto space-y-5 sm:space-y-6">
+            {(activeTab === 'dashboard' || activeTab === 'ledger') && (
+              <SmartInputBar
+                categories={categories}
+                wallets={wallets}
+                outings={outings}
+                userRules={userRules}
+                isOnline={isOnline}
+                onSaveItems={handleSaveTransactions}
+              />
+            )}
+
+            {activeTab === 'dashboard' && (
+              <DashboardView
+                wallets={wallets}
+                categories={categories}
+                transactions={transactions}
+                budgets={budgets}
+                outings={outings}
+                periodRange={periodRange}
+                onNavigateLedger={() => setActiveTab('ledger')}
+                onNavigateBudgets={() => setActiveTab('budgets')}
+              />
+            )}
+
+            {activeTab === 'outings' && (
+              <OutingsView
+                outings={outings}
+                transactions={transactions}
+                categories={categories}
+                wallets={wallets}
+                onCreateOuting={handleCreateOuting}
+                onUpdateOuting={handleUpdateOuting}
+                onDeleteOuting={handleDeleteOuting}
+                onAddOutingExpense={(item) =>
+                  handleSaveTransactions([{ ...item, toWalletId: null }], [])
+                }
+              />
+            )}
+
+            {activeTab === 'budgets' && (
+              <BudgetsView
+                month={periodRange.month}
+                budgets={budgets}
+                categories={categories}
+                wallets={wallets}
+                recurringExpenses={recurringExpenses}
+                onSaveBudget={handleSaveBudget}
+                onCreateRecurring={handleCreateRecurring}
+                onToggleRecurring={handleToggleRecurring}
+                onDeleteRecurring={handleDeleteRecurring}
+                onProcessDueRecurring={handleProcessDueRecurring}
+              />
+            )}
+
+            {activeTab === 'ledger' && (
+              <LedgerView
+                transactions={transactions}
+                categories={categories}
+                wallets={wallets}
+                outings={outings}
+                periodRange={periodRange}
+                onUpdateTransaction={handleUpdateTransaction}
+                onDeleteTransaction={handleDeleteTransaction}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <SettingsView
+                wallets={wallets}
+                categories={categories}
+                transactions={transactions}
+                budgets={budgets}
+                outings={outings}
+                recurringExpenses={recurringExpenses}
+                isOnline={isOnline}
+                onCreateWallet={handleCreateWallet}
+                onDeleteWallet={handleDeleteWallet}
+                onTransferBetweenWallets={(item) =>
+                  handleSaveTransactions([{ ...item, categoryId: null }], [])
+                }
+                onCreateCategory={handleCreateCategory}
+                onDeleteCategory={handleDeleteCategory}
+                onImportBackup={handleImportBackup}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      <MobileBottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+
+      <QuickAddModal
+        open={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
+        categories={categories}
+        wallets={wallets}
+        outings={outings}
+        onSave={(item) => handleSaveTransactions([item], [])}
+      />
+    </div>
+  );
+}

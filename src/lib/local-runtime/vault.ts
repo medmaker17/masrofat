@@ -1,0 +1,1106 @@
+import { parseDarijaTransaction, normalizeArabic } from '../ai/darija-engine';
+import { generateArabicInsights, type InsightsReport } from '../ai/insights-engine';
+import { parseAndValidateImport } from '../offline/backup';
+import type {
+  AIParseResult,
+  BootstrapData,
+  Budget,
+  Category,
+  CategoryType,
+  Outing,
+  OutingStatus,
+  RecurringExpense,
+  RecurringFrequency,
+  Transaction,
+  TransactionSource,
+  TransactionType,
+  User,
+  UserCategoryRule,
+  Wallet,
+  WalletType,
+} from '../../types';
+
+const DB_NAME = 'masrofat_vault_v1';
+const DB_VERSION = 1;
+const STORE_NAME = 'vault_kv';
+const VAULT_KEY = 'state';
+
+const DEFAULT_EXPENSE_CATEGORIES: Array<{ name: string; icon: string; color: string }> = [
+  { name: 'مأكولات ومشروبات', icon: 'utensils', color: '#E07A5F' },
+  { name: 'النقل والوقود', icon: 'car', color: '#3D5A80' },
+  { name: 'الفواتير', icon: 'receipt', color: '#F2CC8F' },
+  { name: 'التسوق', icon: 'shopping-bag', color: '#9B5DE5' },
+  { name: 'الصحة', icon: 'heart-pulse', color: '#E63946' },
+  { name: 'التعليم', icon: 'graduation-cap', color: '#457B9D' },
+  { name: 'الخرجات والترفيه', icon: 'coffee', color: '#F4A261' },
+  { name: 'الألعاب والاشتراكات', icon: 'gamepad-2', color: '#2A9D8F' },
+  { name: 'المشتريات عبر الإنترنت', icon: 'globe', color: '#577590' },
+  { name: 'أخرى', icon: 'tag', color: '#6D6875' },
+];
+
+const DEFAULT_INCOME_CATEGORIES: Array<{ name: string; icon: string; color: string }> = [
+  { name: 'الراتب', icon: 'briefcase', color: '#2A9D8F' },
+  { name: 'العمل الحر', icon: 'laptop', color: '#43AA8B' },
+  { name: 'التجارة', icon: 'store', color: '#4D908E' },
+  { name: 'هدايا', icon: 'gift', color: '#F9C74F' },
+  { name: 'مصادر دخل أخرى', icon: 'coins', color: '#90BE6D' },
+];
+
+interface StoredUser extends User {
+  passwordHash: string;
+}
+
+interface VaultState {
+  currentUserId: string | null;
+  syncServerUrl: string;
+  users: StoredUser[];
+  categories: Category[];
+  wallets: Wallet[];
+  transactions: Transaction[];
+  budgets: Budget[];
+  outings: Outing[];
+  recurringExpenses: RecurringExpense[];
+  userCategoryRules: UserCategoryRule[];
+}
+
+function createEmptyVault(): VaultState {
+  return {
+    currentUserId: null,
+    syncServerUrl: '',
+    users: [],
+    categories: [],
+    wallets: [],
+    transactions: [],
+    budgets: [],
+    outings: [],
+    recurringExpenses: [],
+    userCategoryRules: [],
+  };
+}
+
+let memoryVault: VaultState | null = null;
+
+function hasIndexedDB(): boolean {
+  return typeof indexedDB !== 'undefined';
+}
+
+function openVaultDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Failed to open vault IndexedDB'));
+  });
+}
+
+async function readVault(): Promise<VaultState> {
+  if (!hasIndexedDB()) {
+    if (!memoryVault) memoryVault = createEmptyVault();
+    return memoryVault;
+  }
+
+  const db = await openVaultDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.get(VAULT_KEY);
+    req.onsuccess = () => {
+      const raw = req.result as Partial<VaultState> | undefined;
+      if (!raw) {
+        resolve(createEmptyVault());
+      } else {
+        resolve({
+          currentUserId: raw.currentUserId ?? null,
+          syncServerUrl: raw.syncServerUrl ?? '',
+          users: Array.isArray(raw.users) ? raw.users : [],
+          categories: Array.isArray(raw.categories) ? raw.categories : [],
+          wallets: Array.isArray(raw.wallets) ? raw.wallets : [],
+          transactions: Array.isArray(raw.transactions) ? raw.transactions : [],
+          budgets: Array.isArray(raw.budgets) ? raw.budgets : [],
+          outings: Array.isArray(raw.outings) ? raw.outings : [],
+          recurringExpenses: Array.isArray(raw.recurringExpenses) ? raw.recurringExpenses : [],
+          userCategoryRules: Array.isArray(raw.userCategoryRules) ? raw.userCategoryRules : [],
+        });
+      }
+    };
+    req.onerror = () => reject(req.error || new Error('Failed to read vault'));
+    tx.oncomplete = () => db.close();
+  });
+}
+
+async function writeVault(state: VaultState): Promise<void> {
+  if (!hasIndexedDB()) {
+    memoryVault = state;
+    return;
+  }
+
+  const db = await openVaultDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    store.put(state, VAULT_KEY);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Failed to write vault'));
+    };
+  });
+}
+
+export async function resetLocalVaultForTests(): Promise<void> {
+  memoryVault = createEmptyVault();
+  if (hasIndexedDB()) {
+    await writeVault(createEmptyVault());
+  }
+}
+
+function getCrypto(): Crypto {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
+    return globalThis.crypto;
+  }
+  throw new Error('Web Crypto API is unavailable');
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function makeId(): string {
+  return getCrypto().randomUUID();
+}
+
+const PBKDF2_ITERATIONS = 100_000;
+
+async function hashPasswordLocal(password: string): Promise<string> {
+  const c = getCrypto();
+  const salt = new Uint8Array(16);
+  c.getRandomValues(salt);
+
+  const enc = new TextEncoder();
+  const keyMaterial = await c.subtle.importKey(
+    'raw',
+    enc.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+
+  const derived = await c.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: salt as BufferSource,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+
+  return `pbkdf2_sha256$${PBKDF2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(derived))}`;
+}
+
+async function verifyPasswordLocal(password: string, storedHash: string): Promise<boolean> {
+  const parts = storedHash.split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2_sha256') return false;
+
+  const iterations = Number(parts[1]);
+  const salt = hexToBytes(parts[2]);
+  const expected = hexToBytes(parts[3]);
+  if (!Number.isFinite(iterations) || salt.length !== 16 || expected.length !== 32) {
+    return false;
+  }
+
+  const c = getCrypto();
+  const enc = new TextEncoder();
+  const keyMaterial = await c.subtle.importKey(
+    'raw',
+    enc.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+
+  const derived = new Uint8Array(
+    await c.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: salt as BufferSource,
+        iterations,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      256
+    )
+  );
+
+  if (derived.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < derived.length; i++) {
+    diff |= derived[i] ^ expected[i];
+  }
+  return diff === 0;
+}
+
+function toPublicUser(stored: StoredUser): User {
+  return {
+    id: stored.id,
+    name: stored.name,
+    email: stored.email,
+    currency: stored.currency,
+    createdAt: stored.createdAt,
+  };
+}
+
+function requireCurrentUser(vault: VaultState): StoredUser {
+  if (!vault.currentUserId) {
+    throw new Error('غير مصرح');
+  }
+  const user = vault.users.find((u) => u.id === vault.currentUserId);
+  if (!user) {
+    throw new Error('غير مصرح');
+  }
+  return user;
+}
+
+function seedDefaultsForUser(vault: VaultState, userId: string, now: string): void {
+  for (const cat of DEFAULT_EXPENSE_CATEGORIES) {
+    vault.categories.push({
+      id: makeId(),
+      userId,
+      name: cat.name,
+      type: 'expense',
+      icon: cat.icon,
+      color: cat.color,
+      isDefault: true,
+      createdAt: now,
+    });
+  }
+
+  for (const cat of DEFAULT_INCOME_CATEGORIES) {
+    vault.categories.push({
+      id: makeId(),
+      userId,
+      name: cat.name,
+      type: 'income',
+      icon: cat.icon,
+      color: cat.color,
+      isDefault: true,
+      createdAt: now,
+    });
+  }
+
+  vault.wallets.push({
+    id: makeId(),
+    userId,
+    name: 'الكاش',
+    type: 'cash',
+    initialBalance: 0,
+    currency: 'DZD',
+    color: '#2A9D8F',
+    isDefault: true,
+    createdAt: now,
+  });
+}
+
+export async function localRegister(
+  name: string,
+  email: string,
+  password: string,
+  currency = 'DZD'
+): Promise<User> {
+  const trimmedName = name.trim();
+  const normalizedEmail = email.trim().toLowerCase();
+
+  if (!trimmedName) throw new Error('الاسم مطلوب');
+  if (!normalizedEmail || !normalizedEmail.includes('@')) {
+    throw new Error('البريد الإلكتروني غير صالح');
+  }
+  if (!password || password.length < 6) {
+    throw new Error('كلمة المرور يجب أن تكون 6 أحرف على الأقل');
+  }
+
+  const vault = await readVault();
+  if (vault.users.some((u) => u.email === normalizedEmail)) {
+    throw new Error('البريد الإلكتروني مستخدم بالفعل');
+  }
+
+  const now = new Date().toISOString();
+  const passwordHash = await hashPasswordLocal(password);
+  const newUser: StoredUser = {
+    id: makeId(),
+    name: trimmedName,
+    email: normalizedEmail,
+    currency: currency || 'DZD',
+    passwordHash,
+    createdAt: now,
+  };
+
+  vault.users.push(newUser);
+  seedDefaultsForUser(vault, newUser.id, now);
+  vault.currentUserId = newUser.id;
+  await writeVault(vault);
+
+  return toPublicUser(newUser);
+}
+
+export async function localLogin(email: string, password: string): Promise<User> {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail || !password) {
+    throw new Error('البريد الإلكتروني وكلمة المرور مطلوبان');
+  }
+
+  const vault = await readVault();
+  const user = vault.users.find((u) => u.email === normalizedEmail);
+  if (!user) {
+    throw new Error('بيانات الدخول غير صحيحة');
+  }
+
+  const ok = await verifyPasswordLocal(password, user.passwordHash);
+  if (!ok) {
+    throw new Error('بيانات الدخول غير صحيحة');
+  }
+
+  vault.currentUserId = user.id;
+  await writeVault(vault);
+  return toPublicUser(user);
+}
+
+export async function localGetCurrentUser(): Promise<User | null> {
+  const vault = await readVault();
+  if (!vault.currentUserId) return null;
+  const user = vault.users.find((u) => u.id === vault.currentUserId);
+  return user ? toPublicUser(user) : null;
+}
+
+export async function localLogout(): Promise<void> {
+  const vault = await readVault();
+  vault.currentUserId = null;
+  await writeVault(vault);
+}
+
+function computeBootstrap(vault: VaultState, user: StoredUser): BootstrapData {
+  const userId = user.id;
+  const userCategories = vault.categories.filter((c) => c.userId === userId);
+  const userWallets = vault.wallets
+    .filter((w) => w.userId === userId)
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.createdAt.localeCompare(b.createdAt));
+
+  const userTransactions = vault.transactions
+    .filter((t) => t.userId === userId)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+
+  const deltas = new Map<string, number>();
+  for (const tx of userTransactions) {
+    if (tx.type === 'income') {
+      deltas.set(tx.walletId, (deltas.get(tx.walletId) ?? 0) + tx.amount);
+    } else if (tx.type === 'expense') {
+      deltas.set(tx.walletId, (deltas.get(tx.walletId) ?? 0) - tx.amount);
+    } else if (tx.type === 'transfer') {
+      deltas.set(tx.walletId, (deltas.get(tx.walletId) ?? 0) - tx.amount);
+      if (tx.toWalletId) {
+        deltas.set(tx.toWalletId, (deltas.get(tx.toWalletId) ?? 0) + tx.amount);
+      }
+    }
+  }
+
+  const walletsWithBalances: Wallet[] = userWallets.map((w) => ({
+    ...w,
+    computedBalance: w.initialBalance + (deltas.get(w.id) ?? 0),
+  }));
+
+  const userOutings = vault.outings
+    .filter((o) => o.userId === userId)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+
+  const outingSpentMap = new Map<string, number>();
+  const outingIncludeMap = new Map<string, boolean>();
+  for (const o of userOutings) {
+    outingIncludeMap.set(o.id, o.includeInMonthlyBudget);
+  }
+
+  for (const tx of userTransactions) {
+    if (tx.type === 'expense' && tx.outingId) {
+      outingSpentMap.set(tx.outingId, (outingSpentMap.get(tx.outingId) ?? 0) + tx.amount);
+    }
+  }
+
+  const outingsWithStats: Outing[] = userOutings.map((o) => {
+    const spent = outingSpentMap.get(o.id) ?? 0;
+    return {
+      ...o,
+      spent,
+      remaining: o.budgetAmount - spent,
+    };
+  });
+
+  const overallByMonth = new Map<string, number>();
+  const categoryByMonth = new Map<string, number>();
+
+  for (const tx of userTransactions) {
+    if (tx.type !== 'expense') continue;
+    if (tx.outingId && outingIncludeMap.get(tx.outingId) === false) continue;
+
+    const month = tx.date.slice(0, 7);
+    overallByMonth.set(month, (overallByMonth.get(month) ?? 0) + tx.amount);
+    if (tx.categoryId) {
+      const key = `${month}:${tx.categoryId}`;
+      categoryByMonth.set(key, (categoryByMonth.get(key) ?? 0) + tx.amount);
+    }
+  }
+
+  const budgetsWithStats: Budget[] = vault.budgets
+    .filter((b) => b.userId === userId)
+    .sort((a, b) => b.month.localeCompare(a.month) || a.createdAt.localeCompare(b.createdAt))
+    .map((b) => {
+      const spent = b.categoryId
+        ? categoryByMonth.get(`${b.month}:${b.categoryId}`) ?? 0
+        : overallByMonth.get(b.month) ?? 0;
+      return {
+        ...b,
+        spent,
+        remaining: b.amount - spent,
+      };
+    });
+
+  const userRecurring = vault.recurringExpenses.filter((r) => r.userId === userId);
+  const catNameMap = new Map(userCategories.map((c) => [c.id, c.name]));
+  const userRules: UserCategoryRule[] = vault.userCategoryRules
+    .filter((r) => r.userId === userId)
+    .sort((a, b) => b.hitCount - a.hitCount || b.updatedAt.localeCompare(a.updatedAt))
+    .map((r) => ({
+      ...r,
+      categoryName: catNameMap.get(r.categoryId) || r.categoryName,
+    }));
+
+  return {
+    user: toPublicUser(user),
+    categories: userCategories,
+    wallets: walletsWithBalances,
+    transactions: userTransactions,
+    budgets: budgetsWithStats,
+    outings: outingsWithStats,
+    recurringExpenses: userRecurring,
+    userCategoryRules: userRules,
+  };
+}
+
+export async function localGetBootstrap(): Promise<BootstrapData | null> {
+  const vault = await readVault();
+  if (!vault.currentUserId) return null;
+  const user = vault.users.find((u) => u.id === vault.currentUserId);
+  if (!user) return null;
+  return computeBootstrap(vault, user);
+}
+
+export interface LocalTransactionInput {
+  type: TransactionType;
+  amount: number;
+  description: string;
+  categoryId: string | null;
+  walletId: string;
+  toWalletId: string | null;
+  outingId?: string | null;
+  date: string;
+  notes?: string | null;
+  source?: TransactionSource;
+}
+
+export async function localLearnCategoryRule(
+  keyword: string,
+  categoryId: string,
+  type: CategoryType
+): Promise<UserCategoryRule> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const normKeyword = normalizeArabic(keyword).trim().toLowerCase();
+  if (!normKeyword) throw new Error('الكلمة المفتاحية مطلوبة');
+
+  const now = new Date().toISOString();
+  const existing = vault.userCategoryRules.find(
+    (r) => r.userId === user.id && r.keyword === normKeyword && r.type === type
+  );
+  const cat = vault.categories.find((c) => c.id === categoryId && c.userId === user.id);
+
+  if (existing) {
+    existing.categoryId = categoryId;
+    existing.categoryName = cat?.name;
+    existing.hitCount += 1;
+    existing.updatedAt = now;
+    await writeVault(vault);
+    return { ...existing };
+  }
+
+  const rule: UserCategoryRule = {
+    id: makeId(),
+    userId: user.id,
+    keyword: normKeyword,
+    categoryId,
+    categoryName: cat?.name,
+    type,
+    hitCount: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+  vault.userCategoryRules.push(rule);
+  await writeVault(vault);
+  return { ...rule };
+}
+
+export async function localSaveTransactions(
+  items: LocalTransactionInput[],
+  learnedCorrections: Array<{ keyword: string; categoryId: string; type: CategoryType }> = []
+): Promise<Transaction[]> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+  const created: Transaction[] = [];
+
+  for (const item of items) {
+    if (!Number.isFinite(item.amount) || item.amount <= 0) {
+      throw new Error('المبلغ يجب أن يكون أكبر من الصفر');
+    }
+    if (!item.walletId) {
+      throw new Error('المحفظة مطلوبة');
+    }
+    if (item.type === 'transfer' && !item.toWalletId) {
+      throw new Error('المحفظة المستقبلة مطلوبة للتحويل');
+    }
+
+    const tx: Transaction = {
+      id: makeId(),
+      userId: user.id,
+      type: item.type,
+      amount: Number(item.amount),
+      description: (item.description || '').trim() || 'معاملة',
+      categoryId: item.type === 'transfer' ? null : item.categoryId ?? null,
+      walletId: item.walletId,
+      toWalletId: item.type === 'transfer' ? item.toWalletId ?? null : null,
+      outingId: item.outingId ?? null,
+      date: item.date || now.slice(0, 10),
+      notes: item.notes ?? null,
+      source: item.source || 'manual',
+      createdAt: now,
+      updatedAt: now,
+    };
+    vault.transactions.push(tx);
+    created.push(tx);
+  }
+
+  for (const correction of learnedCorrections) {
+    const normKeyword = normalizeArabic(correction.keyword).trim().toLowerCase();
+    if (!normKeyword) continue;
+    const cat = vault.categories.find(
+      (c) => c.id === correction.categoryId && c.userId === user.id
+    );
+    const existing = vault.userCategoryRules.find(
+      (r) => r.userId === user.id && r.keyword === normKeyword && r.type === correction.type
+    );
+    if (existing) {
+      existing.categoryId = correction.categoryId;
+      existing.categoryName = cat?.name;
+      existing.hitCount += 1;
+      existing.updatedAt = now;
+    } else {
+      vault.userCategoryRules.push({
+        id: makeId(),
+        userId: user.id,
+        keyword: normKeyword,
+        categoryId: correction.categoryId,
+        categoryName: cat?.name,
+        type: correction.type,
+        hitCount: 1,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+
+  await writeVault(vault);
+  return created;
+}
+
+export async function localUpdateTransaction(
+  id: string,
+  payload: Partial<{
+    type: TransactionType;
+    amount: number;
+    description: string;
+    categoryId: string | null;
+    walletId: string;
+    toWalletId: string | null;
+    outingId: string | null;
+    date: string;
+    notes: string | null;
+  }>
+): Promise<Transaction> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const tx = vault.transactions.find((t) => t.id === id && t.userId === user.id);
+  if (!tx) throw new Error('المعاملة غير موجودة');
+
+  if (payload.amount !== undefined && (!Number.isFinite(payload.amount) || payload.amount <= 0)) {
+    throw new Error('المبلغ يجب أن يكون أكبر من الصفر');
+  }
+
+  Object.assign(tx, {
+    ...payload,
+    updatedAt: new Date().toISOString(),
+  });
+  await writeVault(vault);
+  return { ...tx };
+}
+
+export async function localDeleteTransaction(id: string): Promise<void> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  vault.transactions = vault.transactions.filter((t) => !(t.id === id && t.userId === user.id));
+  await writeVault(vault);
+}
+
+export async function localCreateOuting(payload: {
+  name: string;
+  budgetAmount: number;
+  date: string;
+  includeInMonthlyBudget: boolean;
+  notes: string | null;
+}): Promise<Outing> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+
+  const outing: Outing = {
+    id: makeId(),
+    userId: user.id,
+    name: payload.name.trim(),
+    budgetAmount: Number(payload.budgetAmount) || 0,
+    date: payload.date || now.slice(0, 10),
+    includeInMonthlyBudget: Boolean(payload.includeInMonthlyBudget),
+    status: 'active',
+    notes: payload.notes ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  vault.outings.push(outing);
+  await writeVault(vault);
+  return { ...outing, spent: 0, remaining: outing.budgetAmount };
+}
+
+export async function localUpdateOuting(
+  id: string,
+  payload: Partial<{
+    name: string;
+    budgetAmount: number;
+    date: string;
+    includeInMonthlyBudget: boolean;
+    status: OutingStatus;
+    notes: string | null;
+  }>
+): Promise<Outing> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const outing = vault.outings.find((o) => o.id === id && o.userId === user.id);
+  if (!outing) throw new Error('الخرجة غير موجودة');
+
+  Object.assign(outing, {
+    ...payload,
+    updatedAt: new Date().toISOString(),
+  });
+  await writeVault(vault);
+  return { ...outing };
+}
+
+export async function localDeleteOuting(id: string): Promise<void> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  vault.outings = vault.outings.filter((o) => !(o.id === id && o.userId === user.id));
+  for (const tx of vault.transactions) {
+    if (tx.userId === user.id && tx.outingId === id) {
+      tx.outingId = null;
+    }
+  }
+  await writeVault(vault);
+}
+
+export async function localSaveBudget(payload: {
+  month: string;
+  categoryId: string | null;
+  amount: number;
+}): Promise<Budget> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+  const catId = payload.categoryId || null;
+
+  const existing = vault.budgets.find(
+    (b) => b.userId === user.id && b.month === payload.month && (b.categoryId || null) === catId
+  );
+
+  if (existing) {
+    existing.amount = Number(payload.amount);
+    existing.updatedAt = now;
+    await writeVault(vault);
+    return { ...existing };
+  }
+
+  const budget: Budget = {
+    id: makeId(),
+    userId: user.id,
+    month: payload.month,
+    categoryId: catId,
+    amount: Number(payload.amount),
+    createdAt: now,
+    updatedAt: now,
+  };
+  vault.budgets.push(budget);
+  await writeVault(vault);
+  return { ...budget };
+}
+
+export async function localCreateRecurring(payload: {
+  name: string;
+  amount: number;
+  type: 'expense' | 'income';
+  categoryId: string | null;
+  walletId: string;
+  frequency: RecurringFrequency;
+  nextDueDate: string;
+}): Promise<RecurringExpense> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+
+  const item: RecurringExpense = {
+    id: makeId(),
+    userId: user.id,
+    name: payload.name.trim(),
+    amount: Number(payload.amount),
+    type: payload.type,
+    categoryId: payload.categoryId || null,
+    walletId: payload.walletId,
+    frequency: payload.frequency,
+    nextDueDate: payload.nextDueDate,
+    isActive: true,
+    lastProcessedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  vault.recurringExpenses.push(item);
+  await writeVault(vault);
+  return { ...item };
+}
+
+export async function localToggleRecurring(id: string, isActive: boolean): Promise<RecurringExpense> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const item = vault.recurringExpenses.find((r) => r.id === id && r.userId === user.id);
+  if (!item) throw new Error('المعاملة المتكررة غير موجودة');
+  item.isActive = isActive;
+  item.updatedAt = new Date().toISOString();
+  await writeVault(vault);
+  return { ...item };
+}
+
+export async function localDeleteRecurring(id: string): Promise<void> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  vault.recurringExpenses = vault.recurringExpenses.filter(
+    (r) => !(r.id === id && r.userId === user.id)
+  );
+  await writeVault(vault);
+}
+
+function advanceDate(dateIso: string, frequency: RecurringFrequency): string {
+  const d = new Date(`${dateIso}T00:00:00Z`);
+  if (frequency === 'daily') d.setUTCDate(d.getUTCDate() + 1);
+  else if (frequency === 'weekly') d.setUTCDate(d.getUTCDate() + 7);
+  else if (frequency === 'monthly') d.setUTCMonth(d.getUTCMonth() + 1);
+  else if (frequency === 'yearly') d.setUTCFullYear(d.getUTCFullYear() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+export async function localProcessDueRecurring(): Promise<number> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  let processedCount = 0;
+
+  for (const rec of vault.recurringExpenses) {
+    if (rec.userId !== user.id || !rec.isActive) continue;
+
+    while (rec.nextDueDate <= today) {
+      vault.transactions.push({
+        id: makeId(),
+        userId: user.id,
+        type: rec.type,
+        amount: rec.amount,
+        description: rec.name,
+        categoryId: rec.categoryId,
+        walletId: rec.walletId,
+        toWalletId: null,
+        outingId: null,
+        date: rec.nextDueDate,
+        notes: 'عملية متكررة تلقائية',
+        source: 'recurring',
+        createdAt: now,
+        updatedAt: now,
+      });
+      rec.nextDueDate = advanceDate(rec.nextDueDate, rec.frequency);
+      rec.lastProcessedAt = now;
+      rec.updatedAt = now;
+      processedCount += 1;
+    }
+  }
+
+  if (processedCount > 0) {
+    await writeVault(vault);
+  }
+  return processedCount;
+}
+
+export async function localCreateWallet(payload: {
+  name: string;
+  type: WalletType;
+  initialBalance: number;
+}): Promise<Wallet> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+
+  const wallet: Wallet = {
+    id: makeId(),
+    userId: user.id,
+    name: payload.name.trim(),
+    type: payload.type,
+    initialBalance: Number(payload.initialBalance) || 0,
+    currency: user.currency || 'DZD',
+    color: '#2A9D8F',
+    isDefault: false,
+    createdAt: now,
+  };
+  vault.wallets.push(wallet);
+  await writeVault(vault);
+  return { ...wallet, computedBalance: wallet.initialBalance };
+}
+
+export async function localDeleteWallet(id: string): Promise<void> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const target = vault.wallets.find((w) => w.id === id && w.userId === user.id);
+  if (!target) return;
+  if (target.isDefault) {
+    throw new Error('لا يمكن حذف المحفظة الافتراضية');
+  }
+  vault.wallets = vault.wallets.filter((w) => !(w.id === id && w.userId === user.id));
+  await writeVault(vault);
+}
+
+export async function localCreateCategory(payload: {
+  name: string;
+  type: CategoryType;
+  color: string;
+}): Promise<Category> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+
+  const category: Category = {
+    id: makeId(),
+    userId: user.id,
+    name: payload.name.trim(),
+    type: payload.type,
+    icon: 'tag',
+    color: payload.color || '#15803d',
+    isDefault: false,
+    createdAt: now,
+  };
+  vault.categories.push(category);
+  await writeVault(vault);
+  return { ...category };
+}
+
+export async function localDeleteCategory(id: string): Promise<void> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const target = vault.categories.find((c) => c.id === id && c.userId === user.id);
+  if (!target || target.isDefault) return;
+  vault.categories = vault.categories.filter((c) => !(c.id === id && c.userId === user.id));
+  for (const tx of vault.transactions) {
+    if (tx.userId === user.id && tx.categoryId === id) {
+      tx.categoryId = null;
+    }
+  }
+  await writeVault(vault);
+}
+
+export async function localImportBackup(rawText: string, format: 'json' | 'csv'): Promise<void> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const result = parseAndValidateImport(rawText, format);
+  if (!result.valid || !result.data) {
+    throw new Error(result.errors[0] || 'ملف غير صالح');
+  }
+
+  const now = new Date().toISOString();
+  const userWallets = vault.wallets.filter((w) => w.userId === user.id);
+  const userCategories = vault.categories.filter((c) => c.userId === user.id);
+  const defaultWallet = userWallets.find((w) => w.isDefault) || userWallets[0];
+
+  for (const row of result.data.transactions) {
+    const cat =
+      userCategories.find((c) => c.name === row.categoryName) ||
+      userCategories.find((c) => c.id === row.categoryId);
+    const wal =
+      userWallets.find((w) => w.name === row.walletName) ||
+      userWallets.find((w) => w.id === row.walletId) ||
+      defaultWallet;
+
+    if (!wal) continue;
+    vault.transactions.push({
+      id: makeId(),
+      userId: user.id,
+      type: row.type,
+      amount: row.amount,
+      description: row.description,
+      categoryId: row.type === 'transfer' ? null : cat?.id ?? null,
+      walletId: wal.id,
+      toWalletId: row.type === 'transfer' ? row.toWalletId ?? null : null,
+      outingId: row.outingId ?? null,
+      date: row.date,
+      notes: row.notes ?? null,
+      source: row.source || 'import',
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  await writeVault(vault);
+}
+
+export async function localParseDarija(text: string, date?: string): Promise<AIParseResult> {
+  const vault = await readVault();
+  const user = vault.currentUserId
+    ? vault.users.find((u) => u.id === vault.currentUserId)
+    : null;
+
+  const userCategories = user ? vault.categories.filter((c) => c.userId === user.id) : [];
+  const userWallets = user ? vault.wallets.filter((w) => w.userId === user.id) : [];
+  const userRules = user ? vault.userCategoryRules.filter((r) => r.userId === user.id) : [];
+  const defaultWallet = userWallets.find((w) => w.isDefault) || userWallets[0];
+
+  const catNameMap = new Map(userCategories.map((c) => [c.id, c.name]));
+
+  const parsed = parseDarijaTransaction(text, {
+    userRules: userRules.map((r) => ({
+      keyword: r.keyword,
+      categoryName: catNameMap.get(r.categoryId) || r.categoryName || '',
+      type: r.type,
+    })),
+    knownWallets: userWallets.map((w) => w.name),
+    knownCategories: userCategories.map((c) => c.name),
+  });
+
+  const defaultDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : new Date().toISOString().slice(0, 10);
+
+  const findCategoryId = (name: string | null, type: string): string | null => {
+    if (!name) return null;
+    const normTarget = normalizeArabic(name).toLowerCase();
+    const exact = userCategories.find(
+      (c) => normalizeArabic(c.name).toLowerCase() === normTarget && (type === 'transfer' || c.type === type)
+    );
+    if (exact) return exact.id;
+    const anyType = userCategories.find((c) => normalizeArabic(c.name).toLowerCase() === normTarget);
+    return anyType ? anyType.id : null;
+  };
+
+  const findWalletId = (name: string | null | undefined): string | null => {
+    if (!name) return defaultWallet?.id ?? null;
+    const normTarget = normalizeArabic(name).toLowerCase();
+    const match = userWallets.find((w) => normalizeArabic(w.name).toLowerCase() === normTarget);
+    return match ? match.id : defaultWallet?.id ?? null;
+  };
+
+  return {
+    items: parsed.items.map((item) => ({
+      type: item.type,
+      amount: item.amount,
+      description: item.description,
+      categoryName: item.categoryName,
+      categoryId: item.type === 'transfer' ? null : findCategoryId(item.categoryName, item.type),
+      walletName: item.walletName || defaultWallet?.name || 'الكاش',
+      walletId:
+        item.type === 'transfer'
+          ? findWalletId(item.fromWalletName)
+          : findWalletId(item.walletName),
+      fromWalletName: item.fromWalletName || null,
+      fromWalletId: item.type === 'transfer' ? findWalletId(item.fromWalletName) : null,
+      toWalletName: item.toWalletName || null,
+      toWalletId: item.type === 'transfer' ? findWalletId(item.toWalletName) : null,
+      date: defaultDate,
+      confidence: item.confidence,
+    })),
+    needsClarification: parsed.needsClarification,
+    clarificationQuestion: parsed.clarificationQuestion,
+    clarificationOptions: parsed.clarificationOptions?.map((o) => o.label),
+    provider: 'local-darija',
+    rawInput: text,
+  };
+}
+
+export async function localGenerateInsights(month?: string): Promise<InsightsReport> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const targetMonth = month || new Date().toISOString().slice(0, 7);
+
+  const userCategories = vault.categories.filter((c) => c.userId === user.id);
+  const catMap = new Map(userCategories.map((c) => [c.id, c.name]));
+
+  const txs = vault.transactions
+    .filter((t) => t.userId === user.id)
+    .map((t) => ({
+      type: t.type,
+      amount: t.amount,
+      categoryName: t.categoryId ? catMap.get(t.categoryId) || 'أخرى' : 'أخرى',
+      description: t.description,
+      date: t.date,
+    }));
+
+  const budgets = vault.budgets
+    .filter((b) => b.userId === user.id && b.month === targetMonth)
+    .map((b) => ({
+      amount: b.amount,
+      categoryName: b.categoryId ? catMap.get(b.categoryId) || null : null,
+    }));
+
+  return generateArabicInsights(txs, budgets, targetMonth);
+}
+
+export async function localGetSyncServerUrl(): Promise<string> {
+  const vault = await readVault();
+  return vault.syncServerUrl || '';
+}
+
+export async function localSetSyncServerUrl(url: string): Promise<void> {
+  const vault = await readVault();
+  vault.syncServerUrl = url.trim();
+  await writeVault(vault);
+}

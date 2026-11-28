@@ -1,0 +1,520 @@
+import type {
+  Budget,
+  Category,
+  Outing,
+  RecurringExpense,
+  Transaction,
+  TransactionSource,
+  TransactionType,
+  Wallet,
+} from '@/types';
+import { getCachedSnapshot, type OfflineSnapshot } from './idb';
+
+export const UTF8_BOM = '\uFEFF';
+
+export interface BackupSnapshot extends OfflineSnapshot {
+  version?: string;
+  exportedAt?: string;
+}
+
+export interface ImportTransactionRow {
+  type: TransactionType;
+  amount: number;
+  description: string;
+  categoryName?: string | null;
+  categoryId?: string | null;
+  walletName?: string | null;
+  walletId?: string | null;
+  toWalletName?: string | null;
+  toWalletId?: string | null;
+  outingName?: string | null;
+  outingId?: string | null;
+  date: string;
+  notes?: string | null;
+  source?: TransactionSource;
+}
+
+export interface ParsedImportData {
+  categories: Partial<Category>[];
+  wallets: Partial<Wallet>[];
+  transactions: ImportTransactionRow[];
+  budgets: Partial<Budget>[];
+  outings: Partial<Outing>[];
+  recurringExpenses: Partial<RecurringExpense>[];
+}
+
+export interface ImportValidationResult {
+  valid: boolean;
+  format: 'json' | 'csv';
+  data: ParsedImportData | null;
+  errors: string[];
+  warnings: string[];
+  summary: {
+    transactions: number;
+    categories: number;
+    wallets: number;
+    budgets: number;
+    outings: number;
+    recurringExpenses: number;
+  };
+}
+
+const CSV_ARABIC_HEADERS = [
+  'التاريخ',
+  'النوع',
+  'المبلغ',
+  'الوصف',
+  'التصنيف',
+  'المحفظة',
+  'إلى المحفظة',
+  'الخرجة',
+  'ملاحظات',
+  'المصدر',
+] as const;
+
+const TYPE_ARABIC_LABELS: Record<TransactionType, string> = {
+  expense: 'مصروف',
+  income: 'دخل',
+  transfer: 'تحويل',
+};
+
+const VALID_TYPES = new Set<TransactionType>(['expense', 'income', 'transfer']);
+
+function escapeCsvField(value: string | number | null | undefined): string {
+  const str = value === null || value === undefined ? '' : String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function normalizeType(raw: unknown): TransactionType | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'expense' || trimmed === 'مصروف') return 'expense';
+  if (trimmed === 'income' || trimmed === 'دخل') return 'income';
+  if (trimmed === 'transfer' || trimmed === 'تحويل') return 'transfer';
+  return null;
+}
+
+function isValidDateString(value: unknown): value is string {
+  if (typeof value !== 'string' || value.trim().length === 0) return false;
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return false;
+  const parsed = Date.parse(trimmed);
+  return !Number.isNaN(parsed);
+}
+
+/**
+ * Export full user data as a formatted JSON snapshot.
+ */
+export function exportToJson(snapshot: BackupSnapshot): string {
+  const payload = {
+    version: snapshot.version ?? '1.0',
+    exportedAt: snapshot.exportedAt ?? new Date().toISOString(),
+    categories: snapshot.categories ?? [],
+    wallets: snapshot.wallets ?? [],
+    transactions: snapshot.transactions ?? [],
+    budgets: snapshot.budgets ?? [],
+    outings: snapshot.outings ?? [],
+    recurringExpenses: snapshot.recurringExpenses ?? [],
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Export transactions as CSV with Arabic headers and a UTF-8 BOM
+ * so Microsoft Excel opens Arabic text cleanly.
+ */
+export function exportToCsv(
+  transactions: Transaction[],
+  categories: Category[] = [],
+  wallets: Wallet[] = [],
+  outings: Outing[] = []
+): string {
+  const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
+  const walletMap = new Map(wallets.map((w) => [w.id, w.name]));
+  const outingMap = new Map(outings.map((o) => [o.id, o.name]));
+
+  const lines: string[] = [CSV_ARABIC_HEADERS.join(',')];
+
+  for (const tx of transactions) {
+    const row = [
+      escapeCsvField(tx.date),
+      escapeCsvField(TYPE_ARABIC_LABELS[tx.type] ?? tx.type),
+      escapeCsvField(tx.amount),
+      escapeCsvField(tx.description),
+      escapeCsvField(tx.categoryId ? categoryMap.get(tx.categoryId) ?? '' : ''),
+      escapeCsvField(walletMap.get(tx.walletId) ?? tx.walletId),
+      escapeCsvField(tx.toWalletId ? walletMap.get(tx.toWalletId) ?? tx.toWalletId : ''),
+      escapeCsvField(tx.outingId ? outingMap.get(tx.outingId) ?? '' : ''),
+      escapeCsvField(tx.notes ?? ''),
+      escapeCsvField(tx.source ?? 'manual'),
+    ];
+    lines.push(row.join(','));
+  }
+
+  return `${UTF8_BOM}${lines.join('\r\n')}`;
+}
+
+/**
+ * Export backup directly from local IndexedDB (works 100% offline).
+ */
+export async function exportOfflineBackup(
+  format: 'json' | 'csv',
+  userId?: string,
+  overrideSnapshot?: BackupSnapshot
+): Promise<{ content: string; filename: string; mimeType: string }> {
+  const snapshot = overrideSnapshot ?? (await getCachedSnapshot(userId));
+  const dateStamp = new Date().toISOString().slice(0, 10);
+
+  if (format === 'csv') {
+    const content = exportToCsv(
+      snapshot.transactions,
+      snapshot.categories,
+      snapshot.wallets,
+      snapshot.outings
+    );
+    return {
+      content,
+      filename: `masrofat-transactions-${dateStamp}.csv`,
+      mimeType: 'text/csv;charset=utf-8',
+    };
+  }
+
+  const content = exportToJson(snapshot);
+  return {
+    content,
+    filename: `masrofat-backup-${dateStamp}.json`,
+    mimeType: 'application/json;charset=utf-8',
+  };
+}
+
+/**
+ * Trigger a browser file download for an exported backup string.
+ */
+export function downloadBackupFile(
+  content: string,
+  filename: string,
+  mimeType: string
+): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return;
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function parseCsvRows(rawCsv: string): string[][] {
+  const text = rawCsv.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    const next = text[i + 1];
+
+    if (inQuotes) {
+      if (char === '"' && next === '"') {
+        currentField += '"';
+        i += 1;
+      } else if (char === '"') {
+        inQuotes = false;
+      } else {
+        currentField += char;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inQuotes = true;
+    } else if (char === ',') {
+      currentRow.push(currentField);
+      currentField = '';
+    } else if (char === '\r' && next === '\n') {
+      currentRow.push(currentField);
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+      i += 1;
+    } else if (char === '\n' || char === '\r') {
+      currentRow.push(currentField);
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+    } else {
+      currentField += char;
+    }
+  }
+
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField);
+    rows.push(currentRow);
+  }
+
+  return rows.filter((row) => row.some((cell) => cell.trim().length > 0));
+}
+
+function validateJsonImport(rawText: string): ImportValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const emptySummary = {
+    transactions: 0,
+    categories: 0,
+    wallets: 0,
+    budgets: 0,
+    outings: 0,
+    recurringExpenses: 0,
+  };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText.replace(/^\uFEFF/, ''));
+  } catch {
+    return {
+      valid: false,
+      format: 'json',
+      data: null,
+      errors: ['ملف JSON غير صالح أو تالف'],
+      warnings: [],
+      summary: emptySummary,
+    };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      valid: false,
+      format: 'json',
+      data: null,
+      errors: ['بنية ملف النسخة الاحتياطية غير صحيحة'],
+      warnings: [],
+      summary: emptySummary,
+    };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const rawTransactions = Array.isArray(obj.transactions) ? obj.transactions : [];
+  const rawCategories = Array.isArray(obj.categories) ? obj.categories : [];
+  const rawWallets = Array.isArray(obj.wallets) ? obj.wallets : [];
+  const rawBudgets = Array.isArray(obj.budgets) ? obj.budgets : [];
+  const rawOutings = Array.isArray(obj.outings) ? obj.outings : [];
+  const rawRecurring = Array.isArray(obj.recurringExpenses) ? obj.recurringExpenses : [];
+
+  if (
+    rawTransactions.length === 0 &&
+    rawCategories.length === 0 &&
+    rawWallets.length === 0 &&
+    rawBudgets.length === 0 &&
+    rawOutings.length === 0 &&
+    rawRecurring.length === 0
+  ) {
+    errors.push('الملف لا يحتوي على أي بيانات صالحة للاستيراد');
+  }
+
+  const validTransactions: ImportTransactionRow[] = [];
+  rawTransactions.forEach((item, index) => {
+    if (!item || typeof item !== 'object') {
+      errors.push(`العملية رقم ${index + 1} غير صالحة`);
+      return;
+    }
+    const row = item as Record<string, unknown>;
+    const type = normalizeType(row.type);
+    const amount = Number(row.amount);
+    const description = typeof row.description === 'string' ? row.description.trim() : '';
+    const date = row.date;
+
+    if (!type || !VALID_TYPES.has(type)) {
+      errors.push(`العملية رقم ${index + 1}: نوع العملية غير صالح`);
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      errors.push(`العملية رقم ${index + 1}: المبلغ يجب أن يكون أكبر من 0`);
+      return;
+    }
+    if (!description) {
+      errors.push(`العملية رقم ${index + 1}: الوصف مطلوب`);
+      return;
+    }
+    if (!isValidDateString(date)) {
+      errors.push(`العملية رقم ${index + 1}: التاريخ غير صالح`);
+      return;
+    }
+
+    validTransactions.push({
+      type,
+      amount,
+      description,
+      categoryId: typeof row.categoryId === 'string' ? row.categoryId : null,
+      walletId: typeof row.walletId === 'string' ? row.walletId : null,
+      toWalletId: typeof row.toWalletId === 'string' ? row.toWalletId : null,
+      outingId: typeof row.outingId === 'string' ? row.outingId : null,
+      date: date.slice(0, 10),
+      notes: typeof row.notes === 'string' ? row.notes : null,
+      source: 'import',
+    });
+  });
+
+  const data: ParsedImportData = {
+    categories: rawCategories as Partial<Category>[],
+    wallets: rawWallets as Partial<Wallet>[],
+    transactions: validTransactions,
+    budgets: rawBudgets as Partial<Budget>[],
+    outings: rawOutings as Partial<Outing>[],
+    recurringExpenses: rawRecurring as Partial<RecurringExpense>[],
+  };
+
+  return {
+    valid: errors.length === 0,
+    format: 'json',
+    data: errors.length === 0 ? data : null,
+    errors,
+    warnings,
+    summary: {
+      transactions: validTransactions.length,
+      categories: data.categories.length,
+      wallets: data.wallets.length,
+      budgets: data.budgets.length,
+      outings: data.outings.length,
+      recurringExpenses: data.recurringExpenses.length,
+    },
+  };
+}
+
+function validateCsvImport(rawText: string): ImportValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const emptySummary = {
+    transactions: 0,
+    categories: 0,
+    wallets: 0,
+    budgets: 0,
+    outings: 0,
+    recurringExpenses: 0,
+  };
+
+  const rows = parseCsvRows(rawText);
+  if (rows.length < 2) {
+    return {
+      valid: false,
+      format: 'csv',
+      data: null,
+      errors: ['ملف CSV فارغ أو لا يحتوي على صفوف بيانات'],
+      warnings: [],
+      summary: emptySummary,
+    };
+  }
+
+  const headers = rows[0].map((h) => h.trim().toLowerCase());
+  const findCol = (candidates: string[]): number =>
+    headers.findIndex((h) => candidates.some((c) => h === c.toLowerCase()));
+
+  const dateIdx = findCol(['التاريخ', 'date']);
+  const typeIdx = findCol(['النوع', 'type']);
+  const amountIdx = findCol(['المبلغ', 'amount']);
+  const descIdx = findCol(['الوصف', 'description']);
+  const catIdx = findCol(['التصنيف', 'category', 'categoryname']);
+  const walletIdx = findCol(['المحفظة', 'wallet', 'walletname']);
+  const toWalletIdx = findCol(['إلى المحفظة', 'towallet', 'towalletname']);
+  const outingIdx = findCol(['الخرجة', 'outing', 'outingname']);
+  const notesIdx = findCol(['ملاحظات', 'notes']);
+
+  if (dateIdx === -1 || typeIdx === -1 || amountIdx === -1 || descIdx === -1) {
+    return {
+      valid: false,
+      format: 'csv',
+      data: null,
+      errors: ['أعمدة CSV المطلوبة مفقودة (التاريخ، النوع، المبلغ، الوصف)'],
+      warnings: [],
+      summary: emptySummary,
+    };
+  }
+
+  const transactions: ImportTransactionRow[] = [];
+
+  for (let i = 1; i < rows.length; i += 1) {
+    const row = rows[i];
+    const rowNum = i + 1;
+    const rawDate = row[dateIdx]?.trim() ?? '';
+    const rawType = row[typeIdx]?.trim() ?? '';
+    const rawAmount = row[amountIdx]?.trim() ?? '';
+    const rawDesc = row[descIdx]?.trim() ?? '';
+
+    const type = normalizeType(rawType);
+    const amount = Number(rawAmount);
+
+    if (!isValidDateString(rawDate)) {
+      errors.push(`السطر ${rowNum}: التاريخ "${rawDate}" غير صالح`);
+      continue;
+    }
+    if (!type) {
+      errors.push(`السطر ${rowNum}: النوع "${rawType}" غير صالح`);
+      continue;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      errors.push(`السطر ${rowNum}: المبلغ "${rawAmount}" غير صالح`);
+      continue;
+    }
+    if (!rawDesc) {
+      errors.push(`السطر ${rowNum}: الوصف فارغ`);
+      continue;
+    }
+
+    transactions.push({
+      date: rawDate.slice(0, 10),
+      type,
+      amount,
+      description: rawDesc,
+      categoryName: catIdx >= 0 ? row[catIdx]?.trim() || null : null,
+      walletName: walletIdx >= 0 ? row[walletIdx]?.trim() || null : null,
+      toWalletName: toWalletIdx >= 0 ? row[toWalletIdx]?.trim() || null : null,
+      outingName: outingIdx >= 0 ? row[outingIdx]?.trim() || null : null,
+      notes: notesIdx >= 0 ? row[notesIdx]?.trim() || null : null,
+      source: 'import',
+    });
+  }
+
+  const data: ParsedImportData = {
+    categories: [],
+    wallets: [],
+    transactions,
+    budgets: [],
+    outings: [],
+    recurringExpenses: [],
+  };
+
+  return {
+    valid: errors.length === 0,
+    format: 'csv',
+    data: errors.length === 0 ? data : null,
+    errors,
+    warnings,
+    summary: {
+      ...emptySummary,
+      transactions: transactions.length,
+    },
+  };
+}
+
+/**
+ * Parse and validate a JSON or CSV backup file before importing.
+ */
+export function parseAndValidateImport(
+  rawContent: string,
+  format?: 'json' | 'csv'
+): ImportValidationResult {
+  const cleaned = rawContent.replace(/^\uFEFF/, '').trim();
+  const detectedFormat: 'json' | 'csv' =
+    format ?? (cleaned.startsWith('{') || cleaned.startsWith('[') ? 'json' : 'csv');
+
+  if (detectedFormat === 'json') {
+    return validateJsonImport(cleaned);
+  }
+  return validateCsvImport(cleaned);
+}

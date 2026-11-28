@@ -1,0 +1,773 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Cpu,
+  Download,
+  ExternalLink,
+  FolderKanban,
+  Github,
+  Monitor,
+  Moon,
+  Scale,
+  ShieldCheck,
+  Smartphone,
+  Sun,
+  Terminal,
+  Wallet,
+  WifiOff,
+} from 'lucide-react';
+
+type PlatformId = 'android' | 'windows' | 'linux';
+
+interface PlatformRelease {
+  id: PlatformId;
+  label: string;
+  extension: string;
+  fileName: string;
+  url: string;
+  sizeBytes: number;
+  sizeFormatted: string | null;
+  sha256: string | null;
+  available: boolean;
+}
+
+interface ReleasesMeta {
+  version: string;
+  date: string;
+  platforms: Record<PlatformId, PlatformRelease>;
+}
+
+const DEFAULT_GITHUB_REPO = (process.env.NEXT_PUBLIC_GITHUB_REPO || '').trim();
+const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || '').replace(/\/+$/, '');
+
+function detectGithubRepo(): string {
+  if (DEFAULT_GITHUB_REPO) return DEFAULT_GITHUB_REPO;
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host.endsWith('.github.io')) {
+      const owner = host.slice(0, -'.github.io'.length);
+      const firstSegment = window.location.pathname.split('/').filter(Boolean)[0];
+      if (owner && firstSegment && firstSegment !== 'app' && firstSegment !== 'downloads') {
+        return `${owner}/${firstSegment}`;
+      }
+      if (owner) {
+        return `${owner}/${owner}.github.io`;
+      }
+    }
+  }
+  return '';
+}
+
+const FALLBACK_RELEASES: ReleasesMeta = {
+  version: '1.0.0',
+  date: '2026-11-28',
+  platforms: {
+    android: {
+      id: 'android',
+      label: 'Android',
+      extension: '.apk',
+      fileName: 'Masrofat-Android.apk',
+      url: '/downloads/Masrofat-Android.apk',
+      sizeBytes: 0,
+      sizeFormatted: null,
+      sha256: null,
+      available: false,
+    },
+    windows: {
+      id: 'windows',
+      label: 'Windows',
+      extension: '.exe',
+      fileName: 'Masrofat-Windows-Portable.exe',
+      url: '/downloads/Masrofat-Windows-Portable.exe',
+      sizeBytes: 0,
+      sizeFormatted: null,
+      sha256: null,
+      available: false,
+    },
+    linux: {
+      id: 'linux',
+      label: 'Linux',
+      extension: '.AppImage',
+      fileName: 'Masrofat-Linux.AppImage',
+      url: '/downloads/Masrofat-Linux.AppImage',
+      sizeBytes: 0,
+      sizeFormatted: null,
+      sha256: null,
+      available: false,
+    },
+  },
+};
+
+const PLATFORM_COPY: Record<
+  PlatformId,
+  {
+    primaryCta: string;
+    extLabel: string;
+    cardTitle: string;
+    cardSubtitle: string;
+    installNote: string;
+  }
+> = {
+  android: {
+    primaryCta: 'تحميل للأندرويد',
+    extLabel: '.apk',
+    cardTitle: 'Android',
+    cardSubtitle: 'حزمة تثبيت مباشرة للهواتف والأجهزة اللوحية',
+    installNote: 'افتح الملف بعد التحميل وفعّل التثبيت من هذا المصدر عند الطلب.',
+  },
+  windows: {
+    primaryCta: 'تحميل لويندوز',
+    extLabel: '.exe',
+    cardTitle: 'Windows',
+    cardSubtitle: 'نسخة محمولة تعمل مباشرة دون تثبيت',
+    installNote: 'شغّل الملف مباشرة؛ لا يحتاج صلاحيات مدير أو تثبيت مسبق.',
+  },
+  linux: {
+    primaryCta: 'تحميل للينكس',
+    extLabel: '.AppImage',
+    cardTitle: 'Linux',
+    cardSubtitle: 'ملف تنفيذي مستقل لجميع التوزيعات',
+    installNote: 'امنحه صلاحية التنفيذ عبر chmod +x ثم شغّله مباشرة.',
+  },
+};
+
+function detectOS(ua: string): PlatformId {
+  const lower = ua.toLowerCase();
+  if (lower.includes('android')) return 'android';
+  if (lower.includes('windows') || lower.includes('win64') || lower.includes('win32')) {
+    return 'windows';
+  }
+  return 'linux';
+}
+
+function formatMB(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function PlatformIcon({ id }: { id: PlatformId }) {
+  if (id === 'android') return <Smartphone size={18} strokeWidth={1.5} aria-hidden="true" />;
+  if (id === 'windows') return <Monitor size={18} strokeWidth={1.5} aria-hidden="true" />;
+  return <Terminal size={18} strokeWidth={1.5} aria-hidden="true" />;
+}
+
+export function LandingDownloadPage() {
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [detectedOs, setDetectedOs] = useState<PlatformId>('android');
+  const [releases, setReleases] = useState<ReleasesMeta>(FALLBACK_RELEASES);
+  const [copiedId, setCopiedId] = useState<PlatformId | null>(null);
+  const [githubRepo, setGithubRepo] = useState<string>(DEFAULT_GITHUB_REPO);
+
+  useEffect(() => {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'dark' || attr === 'light') {
+      setTheme(attr);
+    }
+    if (typeof navigator !== 'undefined') {
+      setDetectedOs(detectOS(navigator.userAgent));
+    }
+    const detectedRepo = detectGithubRepo();
+    if (detectedRepo) {
+      setGithubRepo(detectedRepo);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadMeta() {
+      const repo = detectGithubRepo();
+      const isGithubPages =
+        typeof window !== 'undefined' &&
+        window.location.hostname.toLowerCase().endsWith('.github.io');
+
+      let nextMeta: ReleasesMeta = {
+        ...FALLBACK_RELEASES,
+        platforms: {
+          android: {
+            ...FALLBACK_RELEASES.platforms.android,
+            url:
+              isGithubPages && repo
+                ? `https://github.com/${repo}/releases/latest/download/${FALLBACK_RELEASES.platforms.android.fileName}`
+                : `${BASE_PATH}/downloads/${FALLBACK_RELEASES.platforms.android.fileName}`,
+          },
+          windows: {
+            ...FALLBACK_RELEASES.platforms.windows,
+            url:
+              isGithubPages && repo
+                ? `https://github.com/${repo}/releases/latest/download/${FALLBACK_RELEASES.platforms.windows.fileName}`
+                : `${BASE_PATH}/downloads/${FALLBACK_RELEASES.platforms.windows.fileName}`,
+          },
+          linux: {
+            ...FALLBACK_RELEASES.platforms.linux,
+            url:
+              isGithubPages && repo
+                ? `https://github.com/${repo}/releases/latest/download/${FALLBACK_RELEASES.platforms.linux.fileName}`
+                : `${BASE_PATH}/downloads/${FALLBACK_RELEASES.platforms.linux.fileName}`,
+          },
+        },
+      };
+
+      try {
+        const res = await fetch(`${BASE_PATH}/downloads/releases.json`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = (await res.json()) as Partial<ReleasesMeta>;
+          if (data.platforms) {
+            const mergePlatform = (pid: PlatformId) => {
+              const localUrl =
+                isGithubPages && repo
+                  ? `https://github.com/${repo}/releases/latest/download/${nextMeta.platforms[pid].fileName}`
+                  : `${BASE_PATH}${data.platforms?.[pid]?.url || `/downloads/${nextMeta.platforms[pid].fileName}`}`;
+              return {
+                ...nextMeta.platforms[pid],
+                ...data.platforms?.[pid],
+                url: localUrl,
+              };
+            };
+            nextMeta = {
+              version: data.version || nextMeta.version,
+              date: data.date || nextMeta.date,
+              platforms: {
+                android: mergePlatform('android'),
+                windows: mergePlatform('windows'),
+                linux: mergePlatform('linux'),
+              },
+            };
+          }
+        }
+      } catch {
+        // Fallback silently to local defaults
+      }
+
+      if (repo) {
+        try {
+          const ghRes = await fetch(
+            `https://api.github.com/repos/${repo}/releases/latest`,
+            { headers: { Accept: 'application/vnd.github+json' } }
+          );
+          if (ghRes.ok) {
+            const ghData = (await ghRes.json()) as {
+              tag_name?: string;
+              published_at?: string;
+              assets?: Array<{
+                name: string;
+                browser_download_url: string;
+                size: number;
+              }>;
+            };
+            if (ghData.tag_name) {
+              nextMeta.version = ghData.tag_name.replace(/^v/, '');
+            }
+            if (ghData.published_at) {
+              nextMeta.date = ghData.published_at.slice(0, 10);
+            }
+            if (Array.isArray(ghData.assets)) {
+              for (const asset of ghData.assets) {
+                const matchId = (['android', 'windows', 'linux'] as PlatformId[]).find(
+                  (pid) => nextMeta.platforms[pid].fileName === asset.name
+                );
+                if (matchId) {
+                  nextMeta.platforms[matchId] = {
+                    ...nextMeta.platforms[matchId],
+                    url: asset.browser_download_url,
+                    sizeBytes: asset.size,
+                    sizeFormatted: formatMB(asset.size),
+                    available: true,
+                  };
+                }
+              }
+            }
+          }
+        } catch {
+          // Fallback silently to /downloads/Masrofat-* or /releases/latest/download/*
+        }
+      }
+
+      if (active) {
+        setReleases(nextMeta);
+      }
+    }
+
+    loadMeta();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function toggleTheme() {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      localStorage.setItem('masrofat_theme', next);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleCopySha(id: PlatformId, sha: string) {
+    try {
+      await navigator.clipboard.writeText(sha);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+    } catch {
+      // ignore
+    }
+  }
+
+  const primaryPlatform = releases.platforms[detectedOs];
+  const primaryCopy = PLATFORM_COPY[detectedOs];
+
+  const githubUrl = useMemo(() => {
+    if (githubRepo) {
+      return `https://github.com/${githubRepo}`;
+    }
+    return 'https://github.com/medmaker17/masrofat';
+  }, [githubRepo]);
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 h-16 border-b border-[var(--hairline)] bg-[var(--bg-page)]/95 backdrop-blur-sm">
+        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className="w-8 h-8 rounded-[8px] flex items-center justify-center shrink-0 border border-[var(--hairline-strong)] bg-[var(--bg-card)] text-[var(--accent)]"
+              aria-hidden="true"
+            >
+              <Wallet size={18} strokeWidth={1.5} />
+            </span>
+            <span className="text-base font-semibold tracking-normal truncate">مصروفات</span>
+          </div>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm text-[var(--text-secondary)]">
+            <a
+              href="#downloads"
+              className="hover:text-[var(--text-primary)] transition-colors"
+            >
+              التحميل
+            </a>
+            <a
+              href="#features"
+              className="hover:text-[var(--text-primary)] transition-colors"
+            >
+              المميزات
+            </a>
+            <a
+              href="#opensource"
+              className="hover:text-[var(--text-primary)] transition-colors"
+            >
+              المصدر المفتوح
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
+              className="w-9 h-9 rounded-[8px] ledger-btn-secondary flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              {theme === 'dark' ? (
+                <Sun size={18} strokeWidth={1.5} />
+              ) : (
+                <Moon size={18} strokeWidth={1.5} />
+              )}
+            </button>
+
+            <Link
+              href="/app"
+              className="h-9 px-4 rounded-[8px] ledger-btn-secondary text-sm font-medium inline-flex items-center gap-2"
+            >
+              <span>تطبيق الويب</span>
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        {/* Hero Section */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-12 pb-16 lg:pt-20 lg:pb-24">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
+            {/* Hero Copy */}
+            <div className="lg:col-span-7 space-y-6 text-start">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] text-xs text-[var(--text-secondary)]">
+                <span className="w-2 h-2 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                <span>إصدار</span>
+                <bdi dir="ltr" className="font-mono-num text-[var(--text-primary)]">
+                  v{releases.version}
+                </bdi>
+                <span className="text-[var(--text-muted)]">·</span>
+                <span>مجاني ومفتوح المصدر</span>
+              </div>
+
+              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-medium leading-[1.3] text-[var(--text-primary)]">
+                دفتر مصروفات يومي يفهم الدارجة الجزائرية ويعمل دون اتصال
+              </h1>
+
+              <p className="text-base sm:text-lg leading-[1.75] text-[var(--text-secondary)] max-w-xl">
+                سجّل مصاريفك ومداخيلك بجملة طبيعية مثل «500 دج بنزين»، وتابع ميزانيتك، محافظك،
+                وخرجاتك الشهرية مباشرة على جهازك دون اشتراكات أو خوادم مدفوعة.
+              </p>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
+                <a
+                  href={primaryPlatform.url}
+                  download={primaryPlatform.fileName}
+                  className="h-12 px-5 rounded-[10px] ledger-btn-primary text-sm sm:text-base font-medium inline-flex items-center justify-center gap-2.5"
+                >
+                  <Download size={18} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{primaryCopy.primaryCta}</span>
+                  <bdi dir="ltr" className="font-mono-num text-xs opacity-90">
+                    ({primaryCopy.extLabel})
+                  </bdi>
+                </a>
+
+                <Link
+                  href="/app"
+                  className="h-12 px-5 rounded-[10px] ledger-btn-secondary text-sm sm:text-base font-medium inline-flex items-center justify-center gap-2"
+                >
+                  <span>افتح تطبيق الويب</span>
+                  <ArrowLeft size={18} strokeWidth={1.5} aria-hidden="true" />
+                </Link>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-xs text-[var(--text-muted)]">
+                <span>التكلفة: 0 دج</span>
+                <span>الخصوصية: تخزين محلي كامل</span>
+                <span>المنصات: Android · Windows · Linux</span>
+              </div>
+            </div>
+
+            {/* Hero Phone Frame Preview (320px wide) */}
+            <div className="lg:col-span-5 flex justify-center lg:justify-end">
+              <div
+                className="w-[320px] max-w-full rounded-[28px] p-3 bg-[var(--bg-raised)] border border-[var(--hairline-strong)]"
+                style={{ boxShadow: 'var(--shadow-md)' }}
+                aria-label="معاينة تطبيق مصروفات على الهاتف"
+              >
+                <div className="rounded-[20px] bg-[var(--bg-page)] border border-[var(--hairline)] overflow-hidden">
+                  {/* Phone Status / Header */}
+                  <div className="px-4 pt-3 pb-3 border-b border-[var(--hairline)] bg-[var(--bg-card)] flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-[6px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+                        <Wallet size={16} strokeWidth={1.5} aria-hidden="true" />
+                      </span>
+                      <span className="text-sm font-semibold text-[var(--text-primary)]">
+                        مصروفات
+                      </span>
+                    </div>
+                    <span className="text-xs text-[var(--text-muted)]">نوفمبر 2026</span>
+                  </div>
+
+                  {/* Phone Body */}
+                  <div className="p-4 space-y-4">
+                    {/* Quick Darija Input Box */}
+                    <div className="rounded-[10px] p-3 bg-[var(--bg-card)] border border-[var(--hairline-strong)] space-y-1.5">
+                      <div className="text-[11px] text-[var(--text-muted)]">إدخال سريع بالدارجة</div>
+                      <div className="text-sm font-medium text-[var(--text-primary)]">
+                        10 دج مية و 500 دج بنزين
+                      </div>
+                    </div>
+
+                    {/* Monthly Budget RTL Progress */}
+                    <div className="rounded-[12px] p-3.5 bg-[var(--bg-card)] border border-[var(--hairline)] space-y-2.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs text-[var(--text-secondary)]">ميزانية الشهر</span>
+                        <span className="text-xs font-mono-num text-[var(--text-muted)]">
+                          14,500 / 40,000 دج
+                        </span>
+                      </div>
+                      <div
+                        className="w-full h-2 rounded-[4px] bg-[var(--bg-raised)] overflow-hidden"
+                        dir="rtl"
+                      >
+                        <div
+                          className="h-full rounded-[4px] bg-[var(--accent)]"
+                          style={{ width: '36%' }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                        <span>المتبقي</span>
+                        <span className="font-mono-num text-[var(--accent)] font-medium">
+                          25,500 دج
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Parsed Darija Entries */}
+                    <div className="space-y-2">
+                      <div className="text-xs text-[var(--text-muted)]">آخر العمليات المسجلة</div>
+
+                      <div className="rounded-[10px] p-3 bg-[var(--bg-card)] border border-[var(--hairline)] flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                            ماء
+                          </div>
+                          <div className="text-xs text-[var(--text-muted)] truncate">
+                            مأكولات ومشروبات · 10 دج مية
+                          </div>
+                        </div>
+                        <bdi
+                          dir="ltr"
+                          className="text-sm font-mono-num font-medium text-[var(--negative)] shrink-0"
+                        >
+                          -10 دج
+                        </bdi>
+                      </div>
+
+                      <div className="rounded-[10px] p-3 bg-[var(--bg-card)] border border-[var(--hairline)] flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                            بنزين
+                          </div>
+                          <div className="text-xs text-[var(--text-muted)] truncate">
+                            النقل والوقود · 500 دج بنزين
+                          </div>
+                        </div>
+                        <bdi
+                          dir="ltr"
+                          className="text-sm font-mono-num font-medium text-[var(--negative)] shrink-0"
+                        >
+                          -500 دج
+                        </bdi>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Downloads Section */}
+        <section
+          id="downloads"
+          className="border-t border-[var(--hairline)] bg-[var(--bg-card)] py-16 lg:py-20"
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
+            <div className="space-y-2 max-w-2xl">
+              <h2 className="text-2xl sm:text-3xl font-medium text-[var(--text-primary)]">
+                التحميل المباشر لجميع الأنظمة
+              </h2>
+              <p className="text-sm sm:text-base text-[var(--text-secondary)]">
+                اختر النسخة المناسبة لجهازك. جميع الحزم مبنية من نفس الشيفرة المصدرية وتعمل محلياً دون الحاجة لاتصال دائم.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {(['android', 'windows', 'linux'] as PlatformId[]).map((pid) => {
+                const item = releases.platforms[pid];
+                const copy = PLATFORM_COPY[pid];
+                const isDetected = detectedOs === pid;
+                const isCopied = copiedId === pid;
+
+                return (
+                  <article
+                    key={pid}
+                    className={`rounded-[14px] p-6 bg-[var(--bg-page)] border flex flex-col justify-between gap-6 ${
+                      isDetected
+                        ? 'border-[var(--accent)]'
+                        : 'border-[var(--hairline)]'
+                    }`}
+                  >
+                    <div className="space-y-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <span className="w-10 h-10 rounded-[10px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--text-primary)]">
+                            <PlatformIcon id={pid} />
+                          </span>
+                          <div>
+                            <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                              <bdi dir="ltr">{copy.cardTitle}</bdi>{' '}
+                              <span className="text-xs font-normal text-[var(--text-muted)]">
+                                <bdi dir="ltr">
+                                  ({pid === 'windows' ? '.exe محمول' : copy.extLabel})
+                                </bdi>
+                              </span>
+                            </h3>
+                            <p className="text-xs text-[var(--text-secondary)]">
+                              {copy.cardSubtitle}
+                            </p>
+                          </div>
+                        </div>
+
+                        {isDetected && (
+                          <span className="text-[11px] font-medium text-[var(--accent)] bg-[var(--accent-soft)] px-2 py-1 rounded-[6px] shrink-0">
+                            جهازك الحالي
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="rounded-[10px] p-3 bg-[var(--bg-card)] border border-[var(--hairline)] space-y-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[var(--text-muted)]">الحجم</span>
+                          <bdi dir="ltr" className="font-mono-num text-[var(--text-primary)]">
+                            {item.sizeFormatted || 'قيد التجهيز'}
+                          </bdi>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--hairline)]">
+                          <span className="text-[var(--text-muted)] shrink-0">SHA-256</span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <bdi
+                              dir="ltr"
+                              className="font-mono-num text-[11px] text-[var(--text-secondary)] truncate"
+                            >
+                              {item.sha256 ? `${item.sha256.slice(0, 14)}…` : 'غير متوفر بعد'}
+                            </bdi>
+                            {item.sha256 && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopySha(pid, item.sha256!)}
+                                aria-label={`نسخ بصمة SHA-256 لنسخة ${copy.cardTitle}`}
+                                className="p-1 rounded-[6px] hover:bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+                              >
+                                {isCopied ? (
+                                  <Check size={14} strokeWidth={1.5} />
+                                ) : (
+                                  <Copy size={14} strokeWidth={1.5} />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <p className="text-xs leading-[1.6] text-[var(--text-muted)]">
+                        {copy.installNote}
+                      </p>
+                    </div>
+
+                    <a
+                      href={item.url}
+                      download={item.fileName}
+                      className={`h-10 px-4 rounded-[8px] text-sm font-medium inline-flex items-center justify-center gap-2 ${
+                        isDetected ? 'ledger-btn-primary' : 'ledger-btn-secondary'
+                      }`}
+                    >
+                      <Download size={18} strokeWidth={1.5} aria-hidden="true" />
+                      <span>{copy.primaryCta}</span>
+                    </a>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Features Section */}
+        <section id="features" className="border-t border-[var(--hairline)] py-16 lg:py-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
+            <div className="space-y-2 max-w-2xl">
+              <h2 className="text-2xl sm:text-3xl font-medium text-[var(--text-primary)]">
+                مصمم للواقع اليومي في الجزائر
+              </h2>
+              <p className="text-sm sm:text-base text-[var(--text-secondary)]">
+                بنية خفيفة تحترم خصوصيتك وتلغي التعقيد المحاسبي المعتاد.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              <div className="ledger-card rounded-[14px] p-6 space-y-3">
+                <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
+                  <Scale size={18} strokeWidth={1.5} aria-hidden="true" />
+                </div>
+                <h3 className="text-base font-medium text-[var(--text-primary)]">
+                  مجاني بالكامل (0 دج)
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
+                  لا توجد باقات مدفوعة أو حدود على عدد العمليات أو المحافظ. كل الميزات متاحة للجميع.
+                </p>
+              </div>
+
+              <div className="ledger-card rounded-[14px] p-6 space-y-3">
+                <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
+                  <Cpu size={18} strokeWidth={1.5} aria-hidden="true" />
+                </div>
+                <h3 className="text-base font-medium text-[var(--text-primary)]">
+                  ذكاء محلي للدارجة
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
+                  محرك لغوي محلي يفهم الدارجة الجزائرية والأرقام المركبة، مع دعم اختياري لنموذج Ollama على جهازك.
+                </p>
+              </div>
+
+              <div className="ledger-card rounded-[14px] p-6 space-y-3">
+                <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
+                  <WifiOff size={18} strokeWidth={1.5} aria-hidden="true" />
+                </div>
+                <h3 className="text-base font-medium text-[var(--text-primary)]">
+                  خصوصية والعمل دون اتصال
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
+                  تُحفظ بياناتك محلياً على جهازك مع مزامنة اختيارية ونسخ احتياطي بصيغة JSON و CSV.
+                </p>
+              </div>
+
+              <div className="ledger-card rounded-[14px] p-6 space-y-3">
+                <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
+                  <FolderKanban size={18} strokeWidth={1.5} aria-hidden="true" />
+                </div>
+                <h3 className="text-base font-medium text-[var(--text-primary)]">
+                  الخرجات والميزانيات
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
+                  أدر محافظ الكاش والحسابات البريدية، وخصص ميزانيات مستقلة للخرجات والمصاريف الدورية.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Open Source Section */}
+        <section
+          id="opensource"
+          className="border-t border-[var(--hairline)] bg-[var(--bg-card)] py-16"
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
+            <div className="space-y-2 max-w-2xl">
+              <h2 className="text-xl sm:text-2xl font-medium text-[var(--text-primary)]">
+                مفتوح المصدر برخصة MIT
+              </h2>
+              <p className="text-sm sm:text-base text-[var(--text-secondary)]">
+                يمكنك مراجعة الشيفرة المصدرية، بناء الحزم بنفسك، أو المساهمة في تطوير القاموس الجزائري والميزات الجديدة على GitHub.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <a
+                href={githubUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-10 px-4 rounded-[8px] ledger-btn-secondary text-sm font-medium inline-flex items-center gap-2"
+              >
+                <Github size={18} strokeWidth={1.5} aria-hidden="true" />
+                <span>المستودع على GitHub</span>
+                <ExternalLink size={14} strokeWidth={1.5} aria-hidden="true" />
+              </a>
+
+              <Link
+                href="/app"
+                className="h-10 px-4 rounded-[8px] ledger-btn-primary text-sm font-medium inline-flex items-center gap-2"
+              >
+                <span>تشغيل تطبيق الويب</span>
+              </Link>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-[var(--hairline)] py-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[var(--text-muted)]">
+          <span>مصروفات — دفتر الحسابات اليومي بالدارجة الجزائرية</span>
+          <span>رخصة MIT · 2026</span>
+        </div>
+      </footer>
+    </div>
+  );
+}
