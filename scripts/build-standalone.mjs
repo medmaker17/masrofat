@@ -34,6 +34,12 @@ function copyFiltered(srcDir, destDir) {
     if (rel === 'src/app/api') {
       continue;
     }
+    if (
+      rel.startsWith('public/downloads/') &&
+      /\.(apk|exe|AppImage)$/i.test(entry.name)
+    ) {
+      continue;
+    }
 
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
