@@ -38,7 +38,7 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
     setOnCloud(cloud);
     if (cloud && isCloudSyncConfigured()) {
       getIdentitySettings()
-        .then((s) => setGoogleEnabled(Boolean(s?.external?.google)))
+        .then((s) => setGoogleEnabled(Boolean(s?.providers?.google ?? s?.external?.google)))
         .catch(() => undefined);
     }
   }, []);

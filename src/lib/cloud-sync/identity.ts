@@ -5,11 +5,15 @@ export interface IdentityExternalProviders {
   github?: boolean;
   gitlab?: boolean;
   bitbucket?: boolean;
+  facebook?: boolean;
+  email?: boolean;
 }
 
 export interface IdentitySettingsInfo {
   autoconfirm?: boolean;
+  disableSignup?: boolean;
   disable_signup?: boolean;
+  providers?: IdentityExternalProviders;
   external?: IdentityExternalProviders;
 }
 
@@ -17,27 +21,39 @@ export interface IdentityUserInfo {
   id: string;
   email: string;
   name: string;
+  provider?: string;
 }
 
 function mapIdentityUser(raw: {
   id?: string;
   email?: string;
+  name?: string;
+  provider?: string;
+  userMetadata?: { full_name?: string; name?: string };
   user_metadata?: { full_name?: string; name?: string };
 } | null): IdentityUserInfo | null {
   if (!raw || !raw.id || !raw.email) return null;
   const name =
+    raw.name ||
+    raw.userMetadata?.full_name ||
+    raw.userMetadata?.name ||
     raw.user_metadata?.full_name ||
     raw.user_metadata?.name ||
     raw.email.split('@')[0] ||
     'مستخدم';
-  return { id: raw.id, email: raw.email, name };
+  return { id: raw.id, email: raw.email, name, provider: raw.provider };
 }
 
 export async function getIdentitySettings(): Promise<IdentitySettingsInfo | null> {
   try {
     const id = await import('@netlify/identity');
-    const settings = await id.getSettings();
-    return settings as IdentitySettingsInfo;
+    const settings = (await id.getSettings()) as IdentitySettingsInfo;
+    const providers = settings?.providers || settings?.external || {};
+    return {
+      ...settings,
+      providers,
+      external: settings?.external || providers,
+    };
   } catch {
     return null;
   }
@@ -93,8 +109,22 @@ export async function identityLogin(
 }
 
 export async function identityOAuthGoogle(): Promise<void> {
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.setItem('masrofat_oauth_return', window.location.pathname || '/app/');
+    } catch {
+      // ignore
+    }
+  }
   const id = await import('@netlify/identity');
-  id.oauthLogin('google');
+  try {
+    id.oauthLogin('google');
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Redirecting')) {
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function identityLogout(): Promise<void> {

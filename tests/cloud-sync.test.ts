@@ -110,4 +110,24 @@ describe('cloud-sync chain & vault LWW', () => {
       vi.resetModules();
     }
   });
+
+  it('normalizes @netlify/identity providers.google settings cleanly', async () => {
+    vi.doMock('@netlify/identity', () => ({
+      getSettings: async () => ({
+        autoconfirm: false,
+        disableSignup: false,
+        providers: { google: true, email: true, github: false },
+      }),
+    }));
+    vi.resetModules();
+    try {
+      const { getIdentitySettings } = await import('../src/lib/cloud-sync/identity');
+      const info = await getIdentitySettings();
+      expect(info?.providers?.google).toBe(true);
+      expect(info?.external?.google).toBe(true);
+    } finally {
+      vi.doUnmock('@netlify/identity');
+      vi.resetModules();
+    }
+  });
 });

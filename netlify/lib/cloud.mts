@@ -97,12 +97,19 @@ export async function resolveOwner(req: Request): Promise<ResolvedOwner | null> 
   try {
     const user = await getUser();
     if (user && user.id) {
-      const meta = (user.user_metadata || {}) as { full_name?: string; name?: string };
+      const u = user as {
+        id: string;
+        email?: string;
+        name?: string;
+        userMetadata?: { full_name?: string; name?: string };
+        user_metadata?: { full_name?: string; name?: string };
+      };
+      const meta = u.userMetadata || u.user_metadata || {};
       return {
-        owner: `acct-${user.id}`,
+        owner: `acct-${u.id}`,
         ownerType: 'account',
-        email: user.email,
-        name: meta.full_name || meta.name || user.email?.split('@')[0] || 'مستخدم',
+        email: u.email,
+        name: u.name || meta.full_name || meta.name || u.email?.split('@')[0] || 'مستخدم',
       };
     }
   } catch {

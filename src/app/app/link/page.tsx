@@ -43,7 +43,7 @@ export default function LinkDevicePage() {
           getIdentitySettings(),
         ]);
         if (!active) return;
-        setGoogleEnabled(Boolean(settings?.external?.google));
+        setGoogleEnabled(Boolean(settings?.providers?.google ?? settings?.external?.google));
         const resolved = cb.user || (await getIdentityUser());
         if (active) setUser(resolved);
       } finally {

@@ -241,7 +241,17 @@ export function LandingDownloadPage() {
         handleIdentityCallback()
           .then((res) => {
             if (res?.user) {
-              window.location.href = '/app/';
+              let dest = '/app/';
+              try {
+                const savedDest = sessionStorage.getItem('masrofat_oauth_return');
+                if (savedDest && savedDest.startsWith('/')) {
+                  dest = savedDest;
+                }
+                sessionStorage.removeItem('masrofat_oauth_return');
+              } catch {
+                // ignore
+              }
+              window.location.href = dest;
             }
           })
           .catch(() => undefined);
