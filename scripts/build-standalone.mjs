@@ -1,10 +1,12 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { copyWllamaAssets } from './copy-wllama-assets.mjs';
 
 const ROOT = process.cwd();
 const STAGE_DIR = path.join(ROOT, '.standalone-build');
-const OUT_APP_DIR = path.join(ROOT, 'out-app');
+const OUT_APP_AI_DIR = path.join(ROOT, 'out-app-ai');
+const OUT_APP_LITE_DIR = path.join(ROOT, 'out-app-lite');
 const DIST_WEB_DIR = path.join(ROOT, 'dist-website');
 
 const EXCLUDED_TOP_LEVEL = new Set([
@@ -12,13 +14,19 @@ const EXCLUDED_TOP_LEVEL = new Set([
   '.next',
   '.standalone-build',
   'out-app',
+  'out-app-ai',
+  'out-app-lite',
   'dist-website',
   'releases',
+  'releases-1.10',
   'android',
   'desktop',
   'data',
   '.git',
   '.swarm',
+  '.models',
+  '.netlify',
+  'netlify',
 ]);
 
 function copyFiltered(srcDir, destDir) {
@@ -70,18 +78,28 @@ export default nextConfig;
   fs.writeFileSync(path.join(stageDir, 'next.config.mjs'), config, 'utf8');
 }
 
-function runExportBuild(mode, targetDir, basePath = '') {
+function runExportBuild(mode, targetDir, basePath = '', aiVariant = 'ai') {
   writeExportNextConfig(STAGE_DIR, basePath);
   fs.rmSync(path.join(STAGE_DIR, '.next'), { recursive: true, force: true });
   fs.rmSync(path.join(STAGE_DIR, 'out'), { recursive: true, force: true });
+  fs.rmSync(path.join(STAGE_DIR, 'public', 'wllama'), { recursive: true, force: true });
 
-  console.log(`\n[build-standalone] Building NEXT_PUBLIC_APP_MODE=${mode}${basePath ? ` basePath=${basePath}` : ''}...`);
+  if (aiVariant === 'ai') {
+    copyWllamaAssets(STAGE_DIR);
+  }
+
+  const cloudUrl = (process.env.NEXT_PUBLIC_CLOUD_URL || 'https://masrofat-dz.netlify.app').trim();
+  console.log(
+    `\n[build-standalone] Building NEXT_PUBLIC_APP_MODE=${mode} NEXT_PUBLIC_AI_VARIANT=${aiVariant}${basePath ? ` basePath=${basePath}` : ''}...`
+  );
   execSync('npx next build', {
     cwd: STAGE_DIR,
     stdio: 'inherit',
     env: {
       ...process.env,
       NEXT_PUBLIC_APP_MODE: mode,
+      NEXT_PUBLIC_AI_VARIANT: aiVariant,
+      NEXT_PUBLIC_CLOUD_URL: cloudUrl,
     },
   });
 
@@ -92,7 +110,7 @@ function runExportBuild(mode, targetDir, basePath = '') {
 
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.cpSync(stageOut, targetDir, { recursive: true });
-  console.log(`[build-standalone] Exported ${mode} -> ${path.relative(ROOT, targetDir)}/`);
+  console.log(`[build-standalone] Exported ${mode} (${aiVariant}) -> ${path.relative(ROOT, targetDir)}/`);
 }
 
 function main() {
@@ -108,13 +126,14 @@ function main() {
       fs.symlinkSync(nodeModulesSrc, nodeModulesDest, 'dir');
     }
 
-    // 1. Standalone app export (for Android Capacitor & Electron Desktop — always at root /)
+    // 1. Standalone app exports (for Android Capacitor & Electron Desktop — always at root /)
     if (!WEBSITE_ONLY) {
-      runExportBuild('standalone', OUT_APP_DIR, '');
+      runExportBuild('standalone', OUT_APP_AI_DIR, '', 'ai');
+      runExportBuild('standalone', OUT_APP_LITE_DIR, '', 'lite');
     }
 
     // 2. Website export (for Landing + Download portal + /app)
-    runExportBuild('website', DIST_WEB_DIR, WEBSITE_BASE_PATH);
+    runExportBuild('website', DIST_WEB_DIR, WEBSITE_BASE_PATH, 'ai');
 
     // Ensure GitHub Pages serves _next/ static assets
     fs.writeFileSync(path.join(DIST_WEB_DIR, '.nojekyll'), '', 'utf8');

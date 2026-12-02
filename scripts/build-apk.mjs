@@ -8,8 +8,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 
 const JAVA_HOME = process.env.JAVA_HOME || '/usr/lib/jvm/java-17-openjdk';
-const ANDROID_HOME = process.env.ANDROID_HOME || join(homedir(), 'Android', 'Sdk');
-const ANDROID_SDK_ROOT = process.env.ANDROID_SDK_ROOT || ANDROID_HOME;
+const DEFAULT_SDK = join(homedir(), 'Android', 'Sdk');
+const ENV_SDK = process.env.ANDROID_HOME;
+const ANDROID_HOME =
+  ENV_SDK && existsSync(join(ENV_SDK, 'platforms', 'android-34')) ? ENV_SDK : DEFAULT_SDK;
+const ANDROID_SDK_ROOT = ANDROID_HOME;
 const BUILD_TOOLS_DIR = join(ANDROID_SDK_ROOT, 'build-tools', '34.0.0');
 
 const ZIPALIGN = join(BUILD_TOOLS_DIR, 'zipalign');
@@ -28,10 +31,12 @@ const KEY_ALIAS = 'masrofat';
 const STORE_PASS = 'masrofat-local';
 const KEY_PASS = 'masrofat-local';
 
-const OUTPUT_TARGETS = [
-  join(ROOT, 'public', 'downloads', 'Masrofat-Android.apk'),
-  join(ROOT, 'releases', 'Masrofat-Android.apk'),
-];
+const OUTPUT_TARGETS = process.env.MASROFAT_APK_OUT
+  ? [resolve(ROOT, process.env.MASROFAT_APK_OUT)]
+  : [
+      join(ROOT, 'public', 'downloads', 'Masrofat-Android.apk'),
+      join(ROOT, 'releases', 'Masrofat-Android.apk'),
+    ];
 
 const env = {
   ...process.env,

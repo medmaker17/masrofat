@@ -15,17 +15,25 @@ data/
 
 # Release binaries & generated downloads
 releases/
+releases-1.10/
 public/downloads/*.apk
 public/downloads/*.exe
 public/downloads/*.AppImage
+public/wllama/
+.models/
+*.gguf
 
 # Static exports & standalone build staging
 out-app/
+out-app-ai/
+out-app-lite/
 dist-website/
 .standalone-build/
 
 # Desktop (Electron) build & dependencies
 desktop/dist/
+desktop/dist-lite/
+desktop/dist-ai/
 desktop/app-web/
 desktop/node_modules/
 
@@ -44,3 +52,6 @@ coverage/
 .swarm/
 .DS_Store
 Thumbs.db
+
+# Local Netlify folder
+.netlify

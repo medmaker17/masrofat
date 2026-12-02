@@ -1,0 +1,213 @@
+import {
+  localApplySyncRecords,
+  localExportSyncRecords,
+  localGetSyncConfig,
+  localSetSyncConfig,
+  type CloudSyncConfig,
+  type SyncRecord,
+} from '../local-runtime/vault';
+import { decryptSyncPayload, deriveChainKeys, encryptSyncPayload } from './chain';
+import { buildCloudUrl, CLOUD_URL } from './config';
+
+export interface CloudSyncResult {
+  pulled: number;
+  pushed: number;
+  error?: string;
+}
+
+export interface LinkedDeviceInfo {
+  id: string;
+  label: string;
+  createdAt: string;
+}
+
+let activeSyncPromise: Promise<CloudSyncResult> | null = null;
+let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function getAuthHeaders(cfg: CloudSyncConfig): Promise<{
+  headers: Record<string, string>;
+  encKey?: CryptoKey;
+}> {
+  if (cfg.mode === 'chain' && cfg.chainPhrase) {
+    const keys = await deriveChainKeys(cfg.chainPhrase);
+    return {
+      headers: { 'X-Sync-Chain': keys.authToken },
+      encKey: keys.encKey,
+    };
+  }
+  if (cfg.mode === 'account' && cfg.deviceToken) {
+    return {
+      headers: { Authorization: `Bearer ${cfg.deviceToken}` },
+    };
+  }
+  return { headers: {} };
+}
+
+export async function cloudFetch(
+  path: string,
+  init: RequestInit = {},
+  cfgOverride?: CloudSyncConfig
+): Promise<Response> {
+  const cfg = cfgOverride || (await localGetSyncConfig());
+  const { headers: authHeaders } = await getAuthHeaders(cfg);
+  const url = buildCloudUrl(path);
+  return fetch(url, {
+    ...init,
+    credentials: 'include',
+    headers: {
+      ...(init.headers || {}),
+      ...authHeaders,
+    },
+  });
+}
+
+export async function syncNow(): Promise<CloudSyncResult> {
+  if (activeSyncPromise) return activeSyncPromise;
+
+  activeSyncPromise = (async () => {
+    const cfg = await localGetSyncConfig();
+    if (!CLOUD_URL && typeof window !== 'undefined' && window.location.protocol === 'masrofat:') {
+      return { pulled: 0, pushed: 0 };
+    }
+    if (cfg.mode === 'off') {
+      return { pulled: 0, pushed: 0 };
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { pulled: 0, pushed: 0, error: 'دون اتصال بالإنترنت' };
+    }
+
+    const { encKey } = await getAuthHeaders(cfg);
+    let pulled = 0;
+    let cursor = cfg.cursor || '';
+    let hasMore = true;
+
+    while (hasMore) {
+      const qs = cursor ? `?after=${encodeURIComponent(cursor)}` : '';
+      const res = await cloudFetch(`/cloud/sync/pull${qs}`, { method: 'GET' }, cfg);
+      if (!res.ok) {
+        throw new Error(`تعذر سحب المزامنة (${res.status})`);
+      }
+      const data = (await res.json()) as {
+        entries: Array<{ key: string; encrypted: boolean; payload: unknown }>;
+        cursor: string | null;
+        hasMore: boolean;
+      };
+
+      const incomingRecords: SyncRecord[] = [];
+      for (const entry of data.entries || []) {
+        if (entry.encrypted) {
+          if (!encKey || typeof entry.payload !== 'string') continue;
+          const decrypted = await decryptSyncPayload<SyncRecord[]>(entry.payload, encKey);
+          if (Array.isArray(decrypted)) {
+            incomingRecords.push(...decrypted);
+          }
+        } else if (Array.isArray(entry.payload)) {
+          incomingRecords.push(...(entry.payload as SyncRecord[]));
+        }
+      }
+
+      if (incomingRecords.length > 0) {
+        pulled += await localApplySyncRecords(incomingRecords);
+      }
+
+      if (data.cursor) {
+        cursor = data.cursor;
+      }
+      hasMore = Boolean(data.hasMore);
+    }
+
+    const exportStartedAt = new Date().toISOString();
+    const toPush = await localExportSyncRecords(cfg.lastPushAt || null);
+    let pushed = 0;
+
+    if (toPush.length > 0) {
+      const encrypted = cfg.mode === 'chain' && Boolean(encKey);
+      const payload = encrypted && encKey ? await encryptSyncPayload(toPush, encKey) : toPush;
+      const pushRes = await cloudFetch(
+        '/cloud/sync/push',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ v: 1, encrypted, payload }),
+        },
+        cfg
+      );
+      if (!pushRes.ok) {
+        throw new Error(`تعذر رفع المزامنة (${pushRes.status})`);
+      }
+      pushed = toPush.length;
+    }
+
+    await localSetSyncConfig({
+      cursor,
+      lastPushAt: toPush.length > 0 ? exportStartedAt : cfg.lastPushAt,
+      lastSyncAt: new Date().toISOString(),
+    });
+
+    return { pulled, pushed };
+  })();
+
+  try {
+    return await activeSyncPromise;
+  } finally {
+    activeSyncPromise = null;
+  }
+}
+
+export function scheduleCloudSync(onPulled?: (res: CloudSyncResult) => void): void {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+  }
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    syncNow()
+      .then((res) => {
+        if (res.pulled > 0 && onPulled) {
+          onPulled(res);
+        }
+      })
+      .catch(() => undefined);
+  }, 2000);
+}
+
+export async function claimLinkCode(code: string, deviceLabel: string): Promise<{
+  deviceToken: string;
+  email: string;
+  name: string;
+}> {
+  const res = await fetch(buildCloudUrl('/cloud/link/claim'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, deviceLabel }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'تعذر تفعيل رمز الربط');
+  }
+  return data as { deviceToken: string; email: string; name: string };
+}
+
+export async function createLinkCode(): Promise<{ code: string; expiresAt: string }> {
+  const res = await cloudFetch('/cloud/link/create', { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'تعذر إنشاء رمز الربط');
+  }
+  return data as { code: string; expiresAt: string };
+}
+
+export async function listLinkedDevices(): Promise<LinkedDeviceInfo[]> {
+  const res = await cloudFetch('/cloud/devices', { method: 'GET' });
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => ({}))) as { devices?: LinkedDeviceInfo[] };
+  return data.devices || [];
+}
+
+export async function revokeLinkedDevice(id: string): Promise<void> {
+  const res = await cloudFetch(`/cloud/devices?id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    throw new Error('تعذر إلغاء ربط الجهاز');
+  }
+}

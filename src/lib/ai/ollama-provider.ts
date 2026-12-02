@@ -24,6 +24,7 @@ const PREFERRED_MODEL_ORDER = [
 ];
 
 export type AIMode = 'auto' | 'ollama-first' | 'local-only';
+export type AIProviderPref = 'auto' | 'ollama' | 'embedded' | 'local';
 
 export interface OllamaStatus {
   available: boolean;
@@ -61,9 +62,13 @@ export interface FinancialChatReply {
 
 let cachedTags: { baseUrl: string; models: string[]; fetchedAt: number } | null = null;
 
-export function getOllamaConfig() {
+export function getOllamaConfig(customBaseUrl?: string) {
+  let baseUrl = (customBaseUrl || process.env.OLLAMA_BASE_URL || DEFAULT_OLLAMA_URL).trim();
+  if (!customBaseUrl && typeof window !== 'undefined' && window.location.protocol === 'masrofat:') {
+    baseUrl = 'masrofat://app/__ollama';
+  }
   return {
-    baseUrl: (process.env.OLLAMA_BASE_URL || DEFAULT_OLLAMA_URL).replace(/\/+$/, ''),
+    baseUrl: baseUrl.replace(/\/+$/, ''),
     model: (process.env.OLLAMA_MODEL || DEFAULT_OLLAMA_MODEL).trim(),
   };
 }
@@ -93,9 +98,10 @@ function pickBestInstalledModel(
 
 export async function checkOllamaStatus(
   preferredModel?: string,
-  bypassCache = false
+  bypassCache = false,
+  customBaseUrl?: string
 ): Promise<OllamaStatus> {
-  const { baseUrl, model: configuredModel } = getOllamaConfig();
+  const { baseUrl, model: configuredModel } = getOllamaConfig(customBaseUrl);
   const now = Date.now();
 
   if (
@@ -182,7 +188,7 @@ export function clearOllamaCacheForTests(): void {
   cachedTags = null;
 }
 
-function buildOllamaPrompt(rawText: string, options: ParseOptions): string {
+export function buildParsePrompt(rawText: string, options: ParseOptions = {}): string {
   const categories = options.knownCategories?.length
     ? options.knownCategories.join('، ')
     : 'مأكولات ومشروبات، النقل والوقود، الفواتير، التسوق، الصحة، التعليم، الخرجات والترفيه، الألعاب والاشتراكات، المشتريات عبر الإنترنت، أخرى، الراتب، العمل الحر، التجارة، هدايا، مصادر دخل أخرى';
@@ -234,9 +240,82 @@ function extractJsonObject(raw: string): string {
   return trimmed;
 }
 
+export function llmJsonToParseResult(
+  rawResponse: string,
+  tier1Result: AIParseResult,
+  provider: 'ollama' | 'local-darija',
+  modelLabel: string,
+  startedAt: number,
+  rawText: string
+): AIParseResult & { modelUsed?: string; latencyMs?: number } {
+  try {
+    const parsed = JSON.parse(extractJsonObject(rawResponse)) as {
+      needsClarification?: boolean;
+      clarificationQuestion?: string | null;
+      items?: Array<{
+        type?: 'expense' | 'income' | 'transfer';
+        amount?: number | string;
+        description?: string;
+        categoryName?: string;
+        fromWalletName?: string | null;
+        toWalletName?: string | null;
+      }>;
+    };
+
+    if (parsed.needsClarification && (!Array.isArray(parsed.items) || parsed.items.length === 0)) {
+      return {
+        items: [],
+        needsClarification: true,
+        clarificationQuestion: parsed.clarificationQuestion || tier1Result.clarificationQuestion,
+        provider,
+        modelUsed: modelLabel,
+        latencyMs: Date.now() - startedAt,
+        rawText,
+      };
+    }
+
+    if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+      const validItems: ParsedTransactionItem[] = parsed.items
+        .map((it) => ({
+          type: (it.type === 'income' || it.type === 'transfer' ? it.type : 'expense') as
+            | 'expense'
+            | 'income'
+            | 'transfer',
+          amount: Number(it.amount),
+          description: String(it.description || '').trim(),
+          categoryName: String(it.categoryName || 'أخرى').trim(),
+          fromWalletName: it.fromWalletName ? String(it.fromWalletName) : undefined,
+          toWalletName: it.toWalletName ? String(it.toWalletName) : undefined,
+          confidence: 0.9,
+        }))
+        .filter((it) => Number.isFinite(it.amount) && it.amount > 0 && it.description.length > 0);
+
+      if (validItems.length > 0) {
+        return {
+          items: validItems,
+          needsClarification: false,
+          provider,
+          modelUsed: modelLabel,
+          latencyMs: Date.now() - startedAt,
+          rawText,
+        };
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return {
+    ...tier1Result,
+    modelUsed: 'local-darija',
+    latencyMs: Date.now() - startedAt,
+  };
+}
+
 export interface LocalAIParseOptions extends ParseOptions {
   mode?: AIMode;
   preferredModel?: string;
+  customBaseUrl?: string;
+  generate?: (prompt: string) => Promise<string>;
 }
 
 export async function parseWithLocalAI(
@@ -276,7 +355,27 @@ export async function parseWithLocalAI(
     };
   }
 
-  const status = await checkOllamaStatus(options.preferredModel);
+  if (options.generate) {
+    try {
+      const rawResponse = await options.generate(buildParsePrompt(rawText, options));
+      return llmJsonToParseResult(
+        rawResponse,
+        tier1Result,
+        'ollama',
+        options.preferredModel || 'embedded-llm',
+        startedAt,
+        rawText
+      );
+    } catch {
+      return {
+        ...tier1Result,
+        modelUsed: 'local-darija',
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+  }
+
+  const status = await checkOllamaStatus(options.preferredModel, false, options.customBaseUrl);
   if (!status.available || !status.model) {
     return {
       ...tier1Result,
@@ -295,7 +394,7 @@ export async function parseWithLocalAI(
       signal: controller.signal,
       body: JSON.stringify({
         model: status.model,
-        prompt: buildOllamaPrompt(rawText, options),
+        prompt: buildParsePrompt(rawText, options),
         stream: false,
         think: false,
         format: 'json',
@@ -320,64 +419,14 @@ export async function parseWithLocalAI(
       };
     }
 
-    const parsed = JSON.parse(extractJsonObject(data.response)) as {
-      needsClarification?: boolean;
-      clarificationQuestion?: string | null;
-      items?: Array<{
-        type?: 'expense' | 'income' | 'transfer';
-        amount?: number | string;
-        description?: string;
-        categoryName?: string;
-        fromWalletName?: string | null;
-        toWalletName?: string | null;
-      }>;
-    };
-
-    if (parsed.needsClarification && (!Array.isArray(parsed.items) || parsed.items.length === 0)) {
-      return {
-        items: [],
-        needsClarification: true,
-        clarificationQuestion: parsed.clarificationQuestion || tier1Result.clarificationQuestion,
-        provider: 'ollama',
-        modelUsed: status.model,
-        latencyMs: Date.now() - startedAt,
-        rawText,
-      };
-    }
-
-    if (Array.isArray(parsed.items) && parsed.items.length > 0) {
-      const validItems: ParsedTransactionItem[] = parsed.items
-        .map((it) => ({
-          type: (it.type === 'income' || it.type === 'transfer' ? it.type : 'expense') as
-            | 'expense'
-            | 'income'
-            | 'transfer',
-          amount: Number(it.amount),
-          description: String(it.description || '').trim(),
-          categoryName: String(it.categoryName || 'أخرى').trim(),
-          fromWalletName: it.fromWalletName ? String(it.fromWalletName) : undefined,
-          toWalletName: it.toWalletName ? String(it.toWalletName) : undefined,
-          confidence: 0.9,
-        }))
-        .filter((it) => Number.isFinite(it.amount) && it.amount > 0 && it.description.length > 0);
-
-      if (validItems.length > 0) {
-        return {
-          items: validItems,
-          needsClarification: false,
-          provider: 'ollama',
-          modelUsed: status.model,
-          latencyMs: Date.now() - startedAt,
-          rawText,
-        };
-      }
-    }
-
-    return {
-      ...tier1Result,
-      modelUsed: 'local-darija',
-      latencyMs: Date.now() - startedAt,
-    };
+    return llmJsonToParseResult(
+      data.response,
+      tier1Result,
+      'ollama',
+      status.model,
+      startedAt,
+      rawText
+    );
   } catch {
     return {
       ...tier1Result,
@@ -389,7 +438,7 @@ export async function parseWithLocalAI(
   }
 }
 
-function buildLocalFallbackChatReply(question: string, ctx: FinancialChatContext): string {
+export function buildLocalFallbackChatReply(question: string, ctx: FinancialChatContext): string {
   const q = question.toLowerCase();
   const topCat = ctx.topCategories[0];
   const overBudgets = ctx.budgets.filter((b) => b.limit > 0 && b.spent >= b.limit * 0.8);
@@ -445,10 +494,42 @@ function buildLocalFallbackChatReply(question: string, ctx: FinancialChatContext
   return parts.join('\n');
 }
 
+export function buildChatMessages(
+  question: string,
+  context: FinancialChatContext
+): Array<{ role: 'system' | 'user'; content: string }> {
+  const contextSummary = JSON.stringify({
+    month: context.month,
+    totalBalanceDZD: context.totalBalance,
+    monthlyIncomeDZD: context.monthlyIncome,
+    monthlyExpenseDZD: context.monthlyExpense,
+    topCategories: context.topCategories.slice(0, 5),
+    budgets: context.budgets.slice(0, 6),
+    activeOutings: context.activeOutings.slice(0, 5),
+    recentTransactions: context.recentTransactions.slice(0, 12),
+  });
+  return [
+    {
+      role: 'system',
+      content:
+        'أنت المساعد المالي الذكي لتطبيق «مصروفات» في الجزائر. أجب بالعربية الواضحة والمختصرة (مع فهم الدارجة الجزائرية)، واعتمد حصراً على الأرقام الحقيقية التالية دون اختلاق أي أرقام أو عمليات غير موجودة. استخدم الدينار الجزائري (دج).',
+    },
+    {
+      role: 'user',
+      content: `بيانات المستخدم المالية الحالية:\n${contextSummary}\n\nسؤال المستخدم: ${question}`,
+    },
+  ];
+}
+
 export async function chatWithFinancialAI(
   question: string,
   context: FinancialChatContext,
-  options: { preferredModel?: string; mode?: AIMode } = {}
+  options: {
+    preferredModel?: string;
+    mode?: AIMode;
+    customBaseUrl?: string;
+    chatGenerate?: (messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>) => Promise<string>;
+  } = {}
 ): Promise<FinancialChatReply> {
   const startedAt = Date.now();
   const mode: AIMode = options.mode || 'auto';
@@ -462,7 +543,30 @@ export async function chatWithFinancialAI(
     };
   }
 
-  const status = await checkOllamaStatus(options.preferredModel);
+  const messages = buildChatMessages(question, context);
+
+  if (options.chatGenerate) {
+    try {
+      const content = (await options.chatGenerate(messages)).trim();
+      if (content) {
+        return {
+          reply: content,
+          provider: 'ollama',
+          modelUsed: options.preferredModel || 'embedded-llm',
+          latencyMs: Date.now() - startedAt,
+        };
+      }
+    } catch {
+      return {
+        reply: buildLocalFallbackChatReply(question, context),
+        provider: 'local-darija',
+        modelUsed: 'local-insights',
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+  }
+
+  const status = await checkOllamaStatus(options.preferredModel, false, options.customBaseUrl);
   if (!status.available || !status.model) {
     return {
       reply: buildLocalFallbackChatReply(question, context),
@@ -471,17 +575,6 @@ export async function chatWithFinancialAI(
       latencyMs: Date.now() - startedAt,
     };
   }
-
-  const contextSummary = JSON.stringify({
-    month: context.month,
-    totalBalanceDZD: context.totalBalance,
-    monthlyIncomeDZD: context.monthlyIncome,
-    monthlyExpenseDZD: context.monthlyExpense,
-    topCategories: context.topCategories.slice(0, 5),
-    budgets: context.budgets.slice(0, 6),
-    activeOutings: context.activeOutings.slice(0, 5),
-    recentTransactions: context.recentTransactions.slice(0, 12),
-  });
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), OLLAMA_CHAT_TIMEOUT_MS);
@@ -496,17 +589,7 @@ export async function chatWithFinancialAI(
         stream: false,
         think: false,
         options: { temperature: 0.3 },
-        messages: [
-          {
-            role: 'system',
-            content:
-              'أنت المساعد المالي الذكي لتطبيق «مصروفات» في الجزائر. أجب بالعربية الواضحة والمختصرة (مع فهم الدارجة الجزائرية)، واعتمد حصراً على الأرقام الحقيقية التالية دون اختلاق أي أرقام أو عمليات غير موجودة. استخدم الدينار الجزائري (دج).',
-          },
-          {
-            role: 'user',
-            content: `بيانات المستخدم المالية الحالية:\n${contextSummary}\n\nسؤال المستخدم: ${question}`,
-          },
-        ],
+        messages,
       }),
     });
 

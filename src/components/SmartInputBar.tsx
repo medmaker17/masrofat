@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { parseDarijaTransaction } from '@/lib/ai/darija-engine';
 import type { AIMode } from '@/lib/ai/ollama-provider';
+import { AI_ENABLED } from '@/lib/variant';
 import {
   getAiStatus,
   getSavedAiPrefs,
@@ -90,21 +91,31 @@ export function SmartInputBar({
   const [modelUsed, setModelUsed] = useState<string>('');
   const [latencyMs, setLatencyMs] = useState<number>(0);
   const [aiMode, setAiMode] = useState<AIMode>('auto');
-  const [ollamaInfo, setOllamaInfo] = useState<{ available: boolean; model: string }>({
+  const [ollamaInfo, setOllamaInfo] = useState<{
+    available: boolean;
+    model: string;
+    embeddedLoaded: boolean;
+  }>({
     available: false,
     model: '',
+    embeddedLoaded: false,
   });
   const [clarificationQuestion, setClarificationQuestion] = useState<string | null>(null);
   const [clarificationOptions, setClarificationOptions] = useState<string[]>([]);
   const [draftItems, setDraftItems] = useState<EditableParsedItem[]>([]);
 
   useEffect(() => {
+    if (!AI_ENABLED) return;
     let active = true;
     const saved = getSavedAiPrefs();
     setAiMode(saved.mode);
     getAiStatus(saved.model || undefined).then((st) => {
       if (active) {
-        setOllamaInfo({ available: st.available, model: st.model });
+        setOllamaInfo({
+          available: st.available,
+          model: st.model,
+          embeddedLoaded: Boolean(st.embedded?.loaded),
+        });
       }
     });
     return () => {
@@ -355,42 +366,49 @@ export function SmartInputBar({
   }
 
   return (
-    <section className="space-y-3" aria-label="الإدخال الذكي بالدارجة">
+    <section
+      className="space-y-3"
+      aria-label={AI_ENABLED ? 'الإدخال الذكي بالدارجة' : 'إدخال سريع بالدارجة'}
+    >
       <form onSubmit={handleSubmit} className="ledger-card rounded-2xl p-3 sm:p-4">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-[var(--text-secondary)]">
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                ollamaInfo.available && aiMode !== 'local-only'
-                  ? 'bg-[var(--accent)]'
-                  : 'bg-[var(--text-muted)]'
-              }`}
-              aria-hidden="true"
-            />
-            {ollamaInfo.available && aiMode !== 'local-only' ? (
-              <span>
-                Ollama متصل (<bdi dir="ltr" className="font-mono-num">{ollamaInfo.model}</bdi>)
-              </span>
-            ) : (
-              <span>محرك الدارجة المحلي</span>
-            )}
-          </div>
+        {AI_ENABLED && (
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  (ollamaInfo.available || ollamaInfo.embeddedLoaded) && aiMode !== 'local-only'
+                    ? 'bg-[var(--accent)]'
+                    : 'bg-[var(--text-muted)]'
+                }`}
+                aria-hidden="true"
+              />
+              {ollamaInfo.available && aiMode !== 'local-only' ? (
+                <span>
+                  Ollama متصل (<bdi dir="ltr" className="font-mono-num">{ollamaInfo.model}</bdi>)
+                </span>
+              ) : ollamaInfo.embeddedLoaded && aiMode !== 'local-only' ? (
+                <span>النموذج المدمج جاهز</span>
+              ) : (
+                <span>محرك الدارجة المحلي</span>
+              )}
+            </div>
 
-          <select
-            value={aiMode}
-            onChange={(e) => {
-              const next = e.target.value as AIMode;
-              setAiMode(next);
-              saveAiPrefs({ mode: next });
-            }}
-            aria-label="وضع الذكاء الاصطناعي"
-            className="ledger-input h-7 px-2 rounded-md text-xs"
-          >
-            <option value="auto">هجين ذكي (تلقائي)</option>
-            <option value="ollama-first">Ollama أولاً</option>
-            <option value="local-only">محلي سريع فقط</option>
-          </select>
-        </div>
+            <select
+              value={aiMode}
+              onChange={(e) => {
+                const next = e.target.value as AIMode;
+                setAiMode(next);
+                saveAiPrefs({ mode: next });
+              }}
+              aria-label="وضع الذكاء الاصطناعي"
+              className="ledger-input h-7 px-2 rounded-md text-xs"
+            >
+              <option value="auto">هجين ذكي (تلقائي)</option>
+              <option value="ollama-first">Ollama أولاً</option>
+              <option value="local-only">محلي سريع فقط</option>
+            </select>
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           <div className="relative flex-1 flex items-center">
@@ -451,19 +469,23 @@ export function SmartInputBar({
               <span className="text-sm font-medium text-[var(--text-primary)]">
                 مراجعة وتأكيد ({draftItems.length})
               </span>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--bg-raised)] text-xs text-[var(--text-secondary)]">
-                <Cpu size={14} strokeWidth={1.5} />
-                <span>
-                  {provider === 'ollama'
-                    ? `Ollama (${modelUsed || ollamaInfo.model || 'محلي'})`
-                    : 'محرك الدارجة المحلي'}
+              {AI_ENABLED && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--bg-raised)] text-xs text-[var(--text-secondary)]">
+                  <Cpu size={14} strokeWidth={1.5} />
+                  <span>
+                    {provider === 'ollama'
+                      ? modelUsed.includes('qwen2.5-1.5b-instruct')
+                        ? 'النموذج المدمج (Qwen2.5 1.5B)'
+                        : `Ollama (${modelUsed || ollamaInfo.model || 'محلي'})`
+                      : 'محرك الدارجة المحلي'}
+                  </span>
+                  {latencyMs > 0 && (
+                    <bdi dir="ltr" className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                      {(latencyMs / 1000).toFixed(1)}s
+                    </bdi>
+                  )}
                 </span>
-                {latencyMs > 0 && (
-                  <bdi dir="ltr" className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                    {(latencyMs / 1000).toFixed(1)}s
-                  </bdi>
-                )}
-              </span>
+              )}
             </div>
 
             <button

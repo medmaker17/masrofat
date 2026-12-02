@@ -1,6 +1,6 @@
 {
   "name": "masrofat-desktop",
-  "version": "1.0.0",
+  "version": "1.10.0",
   "description": "Masrofat Desktop Application",
   "main": "main.js",
   "private": true,

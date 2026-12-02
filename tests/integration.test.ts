@@ -438,7 +438,7 @@ describe('Masrofat End-to-End Integration (AC1 - AC10)', () => {
     const releasesRes = await fetch(`${BASE_URL}/downloads/releases.json`);
     expect(releasesRes.status).toBe(200);
     const releases = await releasesRes.json();
-    expect(releases.version).toBe('1.0.0');
+    expect(releases.version).toBe('1.10.0');
     expect(releases.platforms).toBeDefined();
     for (const key of ['android', 'windows', 'linux']) {
       const item = releases.platforms[key];

@@ -1,0 +1,34 @@
+{
+  "appId": "dz.masrofat.app",
+  "productName": "Masrofat",
+  "compression": "store",
+  "directories": {
+    "output": "dist-ai"
+  },
+  "files": [
+    "main.js",
+    "preload.js",
+    "app-web/**/*"
+  ],
+  "extraResources": [
+    {
+      "from": "../.models",
+      "to": "models",
+      "filter": ["*.gguf"]
+    }
+  ],
+  "linux": {
+    "target": ["AppImage"],
+    "category": "Finance",
+    "icon": "../assets/icon-512.png"
+  },
+  "win": {
+    "target": ["nsis"],
+    "icon": "../assets/icon-512.png",
+    "signAndEditExecutable": false
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true
+  }
+}

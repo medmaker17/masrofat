@@ -13,6 +13,7 @@ import {
   Github,
   Monitor,
   Moon,
+  RefreshCw,
   Scale,
   ShieldCheck,
   Smartphone,
@@ -21,8 +22,18 @@ import {
   Wallet,
   WifiOff,
 } from 'lucide-react';
+import { APP_VERSION } from '@/lib/variant';
+import { isCloudOrigin } from '@/lib/cloud-sync/config';
+import { handleIdentityCallback } from '@/lib/cloud-sync/identity';
 
 type PlatformId = 'android' | 'windows' | 'linux';
+
+interface VariantAsset {
+  fileName: string;
+  url: string;
+  sizeFormatted: string | null;
+  sha256: string | null;
+}
 
 interface PlatformRelease {
   id: PlatformId;
@@ -34,6 +45,10 @@ interface PlatformRelease {
   sizeFormatted: string | null;
   sha256: string | null;
   available: boolean;
+  variants: {
+    ai: VariantAsset;
+    lite: VariantAsset;
+  };
 }
 
 interface ReleasesMeta {
@@ -63,42 +78,87 @@ function detectGithubRepo(): string {
   return '';
 }
 
+const RELEASE_TAG = `v${APP_VERSION}`;
+const GH_RELEASE_BASE = `https://github.com/medmaker17/masrofat/releases/download/${RELEASE_TAG}`;
+
 const FALLBACK_RELEASES: ReleasesMeta = {
-  version: '1.0.0',
-  date: '2026-11-28',
+  version: APP_VERSION,
+  date: '2026-11-29',
   platforms: {
     android: {
       id: 'android',
       label: 'Android',
       extension: '.apk',
-      fileName: 'Masrofat-Android.apk',
-      url: '/downloads/Masrofat-Android.apk',
+      fileName: 'Masrofat-AI-Android.apk',
+      url: `${GH_RELEASE_BASE}/Masrofat-AI-Android.apk`,
       sizeBytes: 0,
       sizeFormatted: null,
       sha256: null,
       available: false,
+      variants: {
+        ai: {
+          fileName: 'Masrofat-AI-Android.apk',
+          url: `${GH_RELEASE_BASE}/Masrofat-AI-Android.apk`,
+          sizeFormatted: null,
+          sha256: null,
+        },
+        lite: {
+          fileName: 'Masrofat-Lite-Android.apk',
+          url: `${GH_RELEASE_BASE}/Masrofat-Lite-Android.apk`,
+          sizeFormatted: null,
+          sha256: null,
+        },
+      },
     },
     windows: {
       id: 'windows',
       label: 'Windows',
       extension: '.exe',
-      fileName: 'Masrofat-Windows-Portable.exe',
-      url: '/downloads/Masrofat-Windows-Portable.exe',
+      fileName: 'Masrofat-AI-Windows-Setup.exe',
+      url: `${GH_RELEASE_BASE}/Masrofat-AI-Windows-Setup.exe`,
       sizeBytes: 0,
       sizeFormatted: null,
       sha256: null,
       available: false,
+      variants: {
+        ai: {
+          fileName: 'Masrofat-AI-Windows-Setup.exe',
+          url: `${GH_RELEASE_BASE}/Masrofat-AI-Windows-Setup.exe`,
+          sizeFormatted: null,
+          sha256: null,
+        },
+        lite: {
+          fileName: 'Masrofat-Lite-Windows-Portable.exe',
+          url: `${GH_RELEASE_BASE}/Masrofat-Lite-Windows-Portable.exe`,
+          sizeFormatted: null,
+          sha256: null,
+        },
+      },
     },
     linux: {
       id: 'linux',
       label: 'Linux',
       extension: '.AppImage',
-      fileName: 'Masrofat-Linux.AppImage',
-      url: '/downloads/Masrofat-Linux.AppImage',
+      fileName: 'Masrofat-AI-Linux.AppImage',
+      url: `${GH_RELEASE_BASE}/Masrofat-AI-Linux.AppImage`,
       sizeBytes: 0,
       sizeFormatted: null,
       sha256: null,
       available: false,
+      variants: {
+        ai: {
+          fileName: 'Masrofat-AI-Linux.AppImage',
+          url: `${GH_RELEASE_BASE}/Masrofat-AI-Linux.AppImage`,
+          sizeFormatted: null,
+          sha256: null,
+        },
+        lite: {
+          fileName: 'Masrofat-Lite-Linux.AppImage',
+          url: `${GH_RELEASE_BASE}/Masrofat-Lite-Linux.AppImage`,
+          sizeFormatted: null,
+          sha256: null,
+        },
+      },
     },
   },
 };
@@ -173,6 +233,19 @@ export function LandingDownloadPage() {
     const detectedRepo = detectGithubRepo();
     if (detectedRepo) {
       setGithubRepo(detectedRepo);
+    }
+
+    if (typeof window !== 'undefined' && isCloudOrigin()) {
+      const hash = window.location.hash || '';
+      if (/(access_token|confirmation_token|recovery_token|invite_token)=/.test(hash)) {
+        handleIdentityCallback()
+          .then((res) => {
+            if (res?.user) {
+              window.location.href = '/app/';
+            }
+          })
+          .catch(() => undefined);
+      }
     }
   }, []);
 
@@ -267,17 +340,26 @@ export function LandingDownloadPage() {
             }
             if (Array.isArray(ghData.assets)) {
               for (const asset of ghData.assets) {
-                const matchId = (['android', 'windows', 'linux'] as PlatformId[]).find(
-                  (pid) => nextMeta.platforms[pid].fileName === asset.name
-                );
-                if (matchId) {
-                  nextMeta.platforms[matchId] = {
-                    ...nextMeta.platforms[matchId],
-                    url: asset.browser_download_url,
-                    sizeBytes: asset.size,
-                    sizeFormatted: formatMB(asset.size),
-                    available: true,
-                  };
+                for (const pid of ['android', 'windows', 'linux'] as PlatformId[]) {
+                  const plat = nextMeta.platforms[pid];
+                  if (plat.variants.ai.fileName === asset.name) {
+                    plat.variants.ai = {
+                      ...plat.variants.ai,
+                      url: asset.browser_download_url,
+                      sizeFormatted: formatMB(asset.size),
+                    };
+                    plat.url = asset.browser_download_url;
+                    plat.sizeBytes = asset.size;
+                    plat.sizeFormatted = formatMB(asset.size);
+                    plat.available = true;
+                  } else if (plat.variants.lite.fileName === asset.name) {
+                    plat.variants.lite = {
+                      ...plat.variants.lite,
+                      url: asset.browser_download_url,
+                      sizeFormatted: formatMB(asset.size),
+                    };
+                    plat.available = true;
+                  }
                 }
               }
             }
@@ -643,16 +725,41 @@ export function LandingDownloadPage() {
                       </p>
                     </div>
 
-                    <a
-                      href={item.url}
-                      download={item.fileName}
-                      className={`h-10 px-4 rounded-[8px] text-sm font-medium inline-flex items-center justify-center gap-2 ${
-                        isDetected ? 'ledger-btn-primary' : 'ledger-btn-secondary'
-                      }`}
-                    >
-                      <Download size={18} strokeWidth={1.5} aria-hidden="true" />
-                      <span>{copy.primaryCta}</span>
-                    </a>
+                    <div className="space-y-2">
+                      <a
+                        href={item.variants.ai.url}
+                        download={item.variants.ai.fileName}
+                        className={`w-full h-10 px-4 rounded-[8px] text-sm font-medium inline-flex items-center justify-between gap-2 ${
+                          isDetected ? 'ledger-btn-primary' : 'ledger-btn-secondary'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Download size={16} strokeWidth={1.5} aria-hidden="true" />
+                          <span>مع الذكاء الاصطناعي</span>
+                        </span>
+                        {item.variants.ai.sizeFormatted && (
+                          <bdi dir="ltr" className="font-mono-num text-[11px] opacity-80">
+                            {item.variants.ai.sizeFormatted}
+                          </bdi>
+                        )}
+                      </a>
+
+                      <a
+                        href={item.variants.lite.url}
+                        download={item.variants.lite.fileName}
+                        className="w-full h-10 px-4 rounded-[8px] text-sm font-medium inline-flex items-center justify-between gap-2 ledger-btn-secondary"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Download size={16} strokeWidth={1.5} aria-hidden="true" />
+                          <span>بدون ذكاء اصطناعي</span>
+                        </span>
+                        {item.variants.lite.sizeFormatted && (
+                          <bdi dir="ltr" className="font-mono-num text-[11px] opacity-80">
+                            {item.variants.lite.sizeFormatted}
+                          </bdi>
+                        )}
+                      </a>
+                    </div>
                   </article>
                 );
               })}
@@ -699,13 +806,13 @@ export function LandingDownloadPage() {
 
               <div className="ledger-card rounded-[14px] p-6 space-y-3">
                 <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
-                  <WifiOff size={18} strokeWidth={1.5} aria-hidden="true" />
+                  <RefreshCw size={18} strokeWidth={1.5} aria-hidden="true" />
                 </div>
                 <h3 className="text-base font-medium text-[var(--text-primary)]">
-                  خصوصية والعمل دون اتصال
+                  مزامنة بين الأجهزة دون تعقيد
                 </h3>
                 <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
-                  تُحفظ بياناتك محلياً على جهازك مع مزامنة اختيارية ونسخ احتياطي بصيغة JSON و CSV.
+                  زامن بياناتك عبر حسابك أو الدخول بجوجل، أو عبر سلسلة مشفّرة من 24 كلمة بأسلوب Brave دون حساب.
                 </p>
               </div>
 

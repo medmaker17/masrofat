@@ -1,0 +1,113 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  decryptSyncPayload,
+  deriveChainKeys,
+  encryptSyncPayload,
+  generateSyncPhrase,
+  validateSyncPhrase,
+} from '../src/lib/cloud-sync/chain';
+import {
+  localApplySyncRecords,
+  localDeleteTransaction,
+  localExportSyncRecords,
+  localGetBootstrap,
+  localRegister,
+  localSaveTransactions,
+  resetLocalVaultForTests,
+} from '../src/lib/local-runtime/vault';
+
+describe('cloud-sync chain & vault LWW', () => {
+  beforeEach(async () => {
+    await resetLocalVaultForTests();
+  });
+
+  it('generates and validates a 24-word BIP39 sync phrase', () => {
+    const phrase = generateSyncPhrase();
+    expect(phrase.split(' ')).toHaveLength(24);
+    expect(validateSyncPhrase(phrase)).toBe(true);
+    expect(validateSyncPhrase('invalid phrase words only')).toBe(false);
+  });
+
+  it('derives identical keys from the same phrase and round-trips AES-GCM payload', async () => {
+    const phrase = generateSyncPhrase();
+    const keysA = await deriveChainKeys(phrase);
+    const keysB = await deriveChainKeys(phrase);
+
+    expect(keysA.authToken).toBe(keysB.authToken);
+
+    const sample = { records: [{ id: 'tx-1', amount: 450, description: 'قهوة' }] };
+    const encrypted = await encryptSyncPayload(sample, keysA.encKey);
+    expect(typeof encrypted).toBe('string');
+    expect(encrypted).not.toContain('قهوة');
+
+    const decrypted = await decryptSyncPayload<typeof sample>(encrypted, keysB.encKey);
+    expect(decrypted).toEqual(sample);
+  });
+
+  it('exports mutations, applies LWW updates, and propagates tombstones', async () => {
+    await localRegister('أمين', 'sync@example.com', 'secret123');
+    const boot1 = await localGetBootstrap();
+    const walletId = boot1!.wallets[0].id;
+    const catId = boot1!.categories.find((c) => c.type === 'expense')!.id;
+
+    const saved = await localSaveTransactions([
+      {
+        type: 'expense',
+        amount: 250,
+        description: 'غداء',
+        categoryId: catId,
+        walletId,
+        toWalletId: null,
+        date: '2026-11-29',
+        source: 'manual',
+      },
+    ]);
+    const tx = saved[0];
+
+    const exported = await localExportSyncRecords(null);
+    const txRecord = exported.find((r) => r.entity === 'transaction' && r.id === tx.id);
+    expect(txRecord).toBeDefined();
+    expect(txRecord?.deleted).toBeFalsy();
+
+    // Apply newer LWW update from another device
+    const newerIso = new Date(Date.now() + 60_000).toISOString();
+    const appliedUpdate = await localApplySyncRecords([
+      {
+        ...txRecord!,
+        updatedAt: newerIso,
+        data: { ...(txRecord!.data as Record<string, unknown>), amount: 900, description: 'عشاء' },
+      },
+    ]);
+    expect(appliedUpdate).toBe(1);
+
+    const bootAfterUpdate = await localGetBootstrap();
+    const updatedTx = bootAfterUpdate!.transactions.find((t) => t.id === tx.id);
+    expect(updatedTx?.amount).toBe(900);
+    expect(updatedTx?.description).toBe('عشاء');
+
+    // Delete locally -> tombstone exported -> applied on peer deletes record
+    await localDeleteTransaction(tx.id);
+    const exportedAfterDelete = await localExportSyncRecords(null);
+    const tombstone = exportedAfterDelete.find((r) => r.entity === 'transaction' && r.id === tx.id);
+    expect(tombstone?.deleted).toBe(true);
+  });
+
+  it('filters out assistant tab when NEXT_PUBLIC_AI_VARIANT=lite', async () => {
+    const prev = process.env.NEXT_PUBLIC_AI_VARIANT;
+    process.env.NEXT_PUBLIC_AI_VARIANT = 'lite';
+    vi.resetModules();
+    try {
+      const { AI_ENABLED } = await import('../src/lib/variant');
+      const { NAV_ITEMS } = await import('../src/components/Navigation');
+      expect(AI_ENABLED).toBe(false);
+      expect(NAV_ITEMS.some((item) => item.id === 'assistant')).toBe(false);
+    } finally {
+      if (prev === undefined) {
+        delete process.env.NEXT_PUBLIC_AI_VARIANT;
+      } else {
+        process.env.NEXT_PUBLIC_AI_VARIANT = prev;
+      }
+      vi.resetModules();
+    }
+  });
+});

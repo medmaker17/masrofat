@@ -1,0 +1,50 @@
+import crypto from 'node:crypto';
+import type { Config } from '@netlify/functions';
+import { getSyncStore, handleOptions, jsonResponse, resolveOwner } from '../lib/cloud.mts';
+
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
+
+export const config: Config = {
+  path: '/cloud/sync/push',
+};
+
+export default async function handler(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return handleOptions(req);
+  if (req.method !== 'POST') {
+    return jsonResponse(req, { error: 'Method not allowed' }, 405);
+  }
+
+  const owner = await resolveOwner(req);
+  if (!owner) {
+    return jsonResponse(req, { error: 'Unauthorized' }, 401);
+  }
+
+  const rawText = await req.text();
+  if (Buffer.byteLength(rawText, 'utf8') > MAX_BODY_BYTES) {
+    return jsonResponse(req, { error: 'Payload exceeds 2 MB limit' }, 413);
+  }
+
+  let parsed: { v?: number; encrypted?: boolean; payload?: unknown } | null = null;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return jsonResponse(req, { error: 'Invalid JSON body' }, 400);
+  }
+
+  if (!parsed || parsed.v !== 1 || typeof parsed.encrypted !== 'boolean' || parsed.payload === undefined) {
+    return jsonResponse(req, { error: 'Invalid sync envelope' }, 400);
+  }
+
+  const ts = String(Date.now()).padStart(13, '0');
+  const rand = crypto.randomBytes(4).toString('hex');
+  const key = `log/${owner.owner}/${ts}-${rand}`;
+
+  const store = getSyncStore();
+  await store.setJSON(key, {
+    v: 1,
+    encrypted: parsed.encrypted,
+    payload: parsed.payload,
+  });
+
+  return jsonResponse(req, { key });
+}

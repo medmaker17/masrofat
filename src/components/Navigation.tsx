@@ -11,11 +11,12 @@ import {
   Settings,
   Wallet,
 } from 'lucide-react';
-import type { User } from '@/types';
+import { AI_ENABLED } from '../lib/variant';
+import type { User } from '../types';
 
 export type NavTab = 'dashboard' | 'assistant' | 'outings' | 'budgets' | 'ledger' | 'settings';
 
-export const NAV_ITEMS: Array<{
+const ALL_NAV_ITEMS: Array<{
   id: NavTab;
   label: string;
   shortLabel: string;
@@ -28,6 +29,10 @@ export const NAV_ITEMS: Array<{
   { id: 'ledger', label: 'سجل العمليات', shortLabel: 'السجل', icon: ListOrdered },
   { id: 'settings', label: 'الإعدادات والمحافظ', shortLabel: 'الإعدادات', icon: Settings },
 ];
+
+export const NAV_ITEMS = AI_ENABLED
+  ? ALL_NAV_ITEMS
+  : ALL_NAV_ITEMS.filter((item) => item.id !== 'assistant');
 
 interface DesktopSidebarProps {
   activeTab: NavTab;

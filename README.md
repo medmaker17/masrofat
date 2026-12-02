@@ -4,7 +4,8 @@
 
 **متتبع مصاريف ذكي بالدارجة الجزائرية — مجاني تمامًا (0 دج)، يعمل بدون إنترنت أولًا (Offline-First)، ومفتوح المصدر.**
 
-- **الموقع الرسمي وتطبيق الويب:** https://medmaker17.github.io/masrofat/
+- **الموقع الرسمي وتطبيق الويب (Netlify):** https://masrofat-dz.netlify.app
+- **موقع التحميل (GitHub Pages):** https://medmaker17.github.io/masrofat/
 - **المستودع والإصدارات:** https://github.com/medmaker17/masrofat
 
 [English Documentation Below](#masrofat-english)
@@ -17,22 +18,32 @@
 
 ## المميزات الرئيسية
 
-- **فهم الدارجة الجزائرية محليًا (Darija NLP):** اكتب جملًا طبيعية مثل «10 دج مية» أو «500 دج بنزين و 1200 قهوة» ليتم تحليلها تلقائيًا إلى مبالغ وتصنيفات، مع دعم اختياري لنماذج **Ollama** المحلية.
+- **فهم الدارجة الجزائرية محليًا (Darija NLP + AI):** اكتب جملًا طبيعية مثل «10 دج مية» أو «500 دج بنزين و 1200 قهوة» ليتم تحليلها تلقائيًا. نسخة الذكاء الاصطناعي تتضمن نموذج **Qwen2.5 1.5B** مدمجًا للعمل دون إنترنت مع أفضلية لخادم **Ollama** المحلي عند توفره، بينما تكتفي النسخة الخفيفة (`Lite`) بمحرك الدارجة السريع دون أي خانات ذكاء اصطناعي.
+- **مزامنة بين الأجهزة (Cross-Device Sync):** زامن بياناتك بين الهاتف والحاسوب والويب عبر حسابك (بالبريد أو Google عبر Netlify Identity ورمز ربط من 8 أحرف)، أو عبر **سلسلة مزامنة مشفرة من 24 كلمة** بأسلوب Brave دون إنشاء حساب.
 - **إدارة الخرجات (Outings):** تتبع ميزانية كل خرجة أو رحلة على حدة مع خيار احتسابها أو استثنائها من الميزانية الشهرية.
 - **الميزانيات (Budgets):** ميزانية شهرية عامة وميزانيات مخصصة لكل فئة مع تنبيهات بصرية عند الاقتراب من الحد.
 - **المحافظ والتحويلات (Wallets & Transfers):** إدارة الكاش، الحساب البريدي (CCP)، والبطاقات مع تسجيل التحويلات بين المحافظ بدقة.
 - **تطبيق ويب تقدمي ومزامنة محلية (PWA & Offline Sync):** يعمل بالكامل بدون اتصال عبر قاعدة بيانات `IndexedDB` مشفرة محليًا، مع مزامنة اختيارية لخادم Next.js + SQLite (`node:sqlite`).
 - **نسخ احتياطي مرن:** تصدير واستيراد كامل للبيانات بصيغتي **JSON** و **CSV**.
 
-## التحميل (Downloads)
+## التحميل (Downloads — v1.10.0)
 
-يمكنك تحميل النسخ الجاهزة مباشرة من صفحة [GitHub Releases](../../releases):
+يمكنك تحميل النسخة المناسبة لجهازك مباشرة من صفحة [GitHub Releases](../../releases):
 
-- **أندرويد (Android):** `Masrofat-Android.apk`
-- **ويندوز محمول (Windows Portable):** `Masrofat-Windows-Portable.exe`
-- **لينكس (Linux):** `Masrofat-Linux.AppImage`
+| المنصة | مع الذكاء الاصطناعي المدمج (`Qwen2.5 1.5B`) | بدون ذكاء اصطناعي (النسخة الخفيفة `Lite`) |
+| --- | --- | --- |
+| **Android** | `Masrofat-AI-Android.apk` | `Masrofat-Lite-Android.apk` |
+| **Windows** | `Masrofat-AI-Windows-Setup.exe` | `Masrofat-Lite-Windows-Portable.exe` |
+| **Linux** | `Masrofat-AI-Linux.AppImage` | `Masrofat-Lite-Linux.AppImage` |
 
-> تحقّق من بصمة `SHA-256` المرفقة مع كل إصدار في صفحة الإصدارات أو عبر ملف `releases.json`.
+> تحقّق من بصمة `SHA-256` المرفقة في `SHA256SUMS.txt` أو `releases.json`.
+
+### الاستضافة الذاتية للمزامنة على Netlify (اختياري)
+
+يتضمن المستودع إعداد `netlify.toml` و6 دوال في `netlify/functions/cloud-*.mts` مع `@netlify/blobs` و`@netlify/identity`:
+1. انشر الموقع على Netlify (`netlify deploy --prod --dir dist-website --functions netlify/functions --no-build`).
+2. فعّل **Identity** (و**Google** تحت External providers) من لوحة Netlify.
+3. مرّر رابط موقعك في `NEXT_PUBLIC_CLOUD_URL` عند البناء.
 
 ## التطوير المحلي والبناء من المصدر
 

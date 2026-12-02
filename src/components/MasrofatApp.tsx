@@ -2,6 +2,16 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { registerOnlineSyncListener } from '@/lib/offline/sync-queue';
+import { AI_ENABLED } from '@/lib/variant';
+import { normalizeSyncPhrase, validateSyncPhrase } from '@/lib/cloud-sync/chain';
+import { isCloudOrigin, isCloudSyncConfigured } from '@/lib/cloud-sync/config';
+import { scheduleCloudSync, syncNow } from '@/lib/cloud-sync/engine';
+import { getIdentityUser, handleIdentityCallback } from '@/lib/cloud-sync/identity';
+import {
+  localGetSyncConfig,
+  localLoginExternal,
+  localSetSyncConfig,
+} from '@/lib/local-runtime/vault';
 import {
   createCategory,
   createOuting,
@@ -73,6 +83,7 @@ export function MasrofatApp() {
   const [isOnline, setIsOnline] = useState(true);
   const [pendingCount, setPendingCount] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [cloudSyncLabel, setCloudSyncLabel] = useState<string | undefined>(undefined);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
 
   const periodRange = useMemo(
@@ -111,8 +122,24 @@ export function MasrofatApp() {
   }, []);
 
   const handleSyncNow = useCallback(async () => {
-    if (isStandaloneMode()) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (isStandaloneMode()) {
+      if (!isCloudSyncConfigured()) return;
+      const cfg = await localGetSyncConfig();
+      if (cfg.mode === 'off') return;
+      setIsSyncing(true);
+      setCloudSyncLabel('جاري المزامنة');
+      try {
+        const res = await syncNow();
+        if (res.pulled > 0) {
+          await loadBootstrap();
+        }
+        setCloudSyncLabel(res.error ? 'تعذرت المزامنة' : 'متزامن');
+      } finally {
+        setIsSyncing(false);
+      }
+      return;
+    }
     setIsSyncing(true);
     try {
       const remaining = await syncPendingMutations();
@@ -121,6 +148,16 @@ export function MasrofatApp() {
     } finally {
       setIsSyncing(false);
     }
+  }, [loadBootstrap]);
+
+  const triggerCloudSyncAfterMutation = useCallback(() => {
+    if (!isStandaloneMode() || !isCloudSyncConfigured()) return;
+    scheduleCloudSync((res) => {
+      setCloudSyncLabel(res.error ? 'تعذرت المزامنة' : 'متزامن');
+      if (res.pulled > 0) {
+        loadBootstrap();
+      }
+    });
   }, [loadBootstrap]);
 
   useEffect(() => {
@@ -144,10 +181,79 @@ export function MasrofatApp() {
       await loadBootstrap();
     });
 
-    refreshPendingCount();
-    loadBootstrap();
+    let active = true;
+    (async () => {
+      if (isCloudOrigin() && isCloudSyncConfigured()) {
+        const cb = await handleIdentityCallback().catch(() => ({ user: null }));
+        const idUser = cb.user || (await getIdentityUser().catch(() => null));
+        if (active && idUser) {
+          await localLoginExternal({
+            email: idUser.email,
+            name: idUser.name,
+            provider: 'cloud',
+          });
+          await localSetSyncConfig({
+            mode: 'account',
+            accountEmail: idUser.email,
+          });
+        }
+      }
+
+      if (typeof window !== 'undefined' && window.location.hash.includes('sync-chain=')) {
+        const rawHash = window.location.hash.slice(1);
+        const params = new URLSearchParams(rawHash);
+        const rawPhrase = params.get('sync-chain');
+        if (rawPhrase) {
+          const phrase = normalizeSyncPhrase(decodeURIComponent(rawPhrase));
+          if (validateSyncPhrase(phrase)) {
+            await localSetSyncConfig({
+              mode: 'chain',
+              chainPhrase: phrase,
+              cursor: undefined,
+              lastPushAt: undefined,
+            });
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }
+      }
+
+      if (!active) return;
+      await refreshPendingCount();
+      await loadBootstrap();
+      if (isStandaloneMode() && isCloudSyncConfigured()) {
+        const cfg = await localGetSyncConfig();
+        if (cfg.mode !== 'off') {
+          setCloudSyncLabel('متزامن');
+          const res = await syncNow().catch(() => ({ pulled: 0, pushed: 0 }));
+          if (active && res.pulled > 0) {
+            await loadBootstrap();
+          }
+        }
+      }
+    })();
+
+    const syncInterval = setInterval(() => {
+      if (
+        isStandaloneMode() &&
+        isCloudSyncConfigured() &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        localGetSyncConfig().then((cfg) => {
+          if (cfg.mode !== 'off') {
+            syncNow()
+              .then((res) => {
+                setCloudSyncLabel(res.error ? 'تعذرت المزامنة' : 'متزامن');
+                if (res.pulled > 0) loadBootstrap();
+              })
+              .catch(() => undefined);
+          }
+        });
+      }
+    }, 60_000);
 
     return () => {
+      active = false;
+      clearInterval(syncInterval);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       unregister();
@@ -203,6 +309,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleUpdateTransaction(
@@ -226,6 +333,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleDeleteTransaction(id: string) {
@@ -236,6 +344,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleCreateOuting(payload: {
@@ -251,6 +360,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleUpdateOuting(
@@ -271,6 +381,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleDeleteOuting(id: string) {
@@ -281,6 +392,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleSaveBudget(payload: {
@@ -294,6 +406,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleCreateRecurring(payload: {
@@ -311,6 +424,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleToggleRecurring(id: string, isActive: boolean) {
@@ -320,6 +434,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleDeleteRecurring(id: string) {
@@ -329,11 +444,13 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleProcessDueRecurring(): Promise<number> {
     const count = await processDueRecurring();
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
     return count;
   }
 
@@ -348,6 +465,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleDeleteWallet(id: string) {
@@ -357,6 +475,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleCreateCategory(payload: {
@@ -370,6 +489,7 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleDeleteCategory(id: string) {
@@ -379,11 +499,13 @@ export function MasrofatApp() {
       return;
     }
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   async function handleImportBackup(rawText: string, format: 'json' | 'csv') {
     await importBackup(rawText, format);
     await loadBootstrap();
+    triggerCloudSyncAfterMutation();
   }
 
   if (!authChecked) {
@@ -407,12 +529,13 @@ export function MasrofatApp() {
     );
   }
 
-  const activeNavItem = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+  const effectiveTab: NavTab = !AI_ENABLED && activeTab === 'assistant' ? 'dashboard' : activeTab;
+  const activeNavItem = NAV_ITEMS.find((n) => n.id === effectiveTab) || NAV_ITEMS[0];
 
   return (
     <div className="min-h-dvh flex bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
       <DesktopSidebar
-        activeTab={activeTab}
+        activeTab={effectiveTab}
         onSelectTab={setActiveTab}
         user={user}
         onLogout={handleLogout}
@@ -430,6 +553,7 @@ export function MasrofatApp() {
           isOnline={isOnline}
           pendingCount={pendingCount}
           isSyncing={isSyncing}
+          cloudSyncLabel={cloudSyncLabel}
           onSyncNow={handleSyncNow}
           theme={theme}
           onToggleTheme={toggleTheme}
@@ -438,7 +562,7 @@ export function MasrofatApp() {
 
         <main className="flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
           <div className="max-w-[1440px] mx-auto space-y-5 sm:space-y-6">
-            {(activeTab === 'dashboard' || activeTab === 'ledger') && (
+            {(effectiveTab === 'dashboard' || effectiveTab === 'ledger') && (
               <SmartInputBar
                 categories={categories}
                 wallets={wallets}
@@ -449,7 +573,7 @@ export function MasrofatApp() {
               />
             )}
 
-            {activeTab === 'dashboard' && (
+            {effectiveTab === 'dashboard' && (
               <DashboardView
                 wallets={wallets}
                 categories={categories}
@@ -462,7 +586,7 @@ export function MasrofatApp() {
               />
             )}
 
-            {activeTab === 'assistant' && (
+            {AI_ENABLED && effectiveTab === 'assistant' && (
               <AiAssistantView
                 wallets={wallets}
                 categories={categories}
@@ -473,7 +597,7 @@ export function MasrofatApp() {
               />
             )}
 
-            {activeTab === 'outings' && (
+            {effectiveTab === 'outings' && (
               <OutingsView
                 outings={outings}
                 transactions={transactions}
@@ -488,7 +612,7 @@ export function MasrofatApp() {
               />
             )}
 
-            {activeTab === 'budgets' && (
+            {effectiveTab === 'budgets' && (
               <BudgetsView
                 month={periodRange.month}
                 budgets={budgets}
@@ -503,7 +627,7 @@ export function MasrofatApp() {
               />
             )}
 
-            {activeTab === 'ledger' && (
+            {effectiveTab === 'ledger' && (
               <LedgerView
                 transactions={transactions}
                 categories={categories}
@@ -515,7 +639,7 @@ export function MasrofatApp() {
               />
             )}
 
-            {activeTab === 'settings' && (
+            {effectiveTab === 'settings' && (
               <SettingsView
                 wallets={wallets}
                 categories={categories}
@@ -532,13 +656,14 @@ export function MasrofatApp() {
                 onCreateCategory={handleCreateCategory}
                 onDeleteCategory={handleDeleteCategory}
                 onImportBackup={handleImportBackup}
+                onReloadBootstrap={loadBootstrap}
               />
             )}
           </div>
         </main>
       </div>
 
-      <MobileBottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+      <MobileBottomNav activeTab={effectiveTab} onSelectTab={setActiveTab} />
 
       <QuickAddModal
         open={quickAddOpen}

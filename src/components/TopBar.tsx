@@ -23,6 +23,7 @@ interface TopBarProps {
   isOnline: boolean;
   pendingCount: number;
   isSyncing: boolean;
+  cloudSyncLabel?: string;
   onSyncNow: () => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -48,6 +49,7 @@ export function TopBar({
   isOnline,
   pendingCount,
   isSyncing,
+  cloudSyncLabel,
   onSyncNow,
   theme,
   onToggleTheme,
@@ -111,6 +113,11 @@ export function TopBar({
             {pendingCount > 0 && (
               <span className="px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] font-mono-num">
                 {pendingCount} معلق
+              </span>
+            )}
+            {cloudSyncLabel && (
+              <span className="hidden lg:inline text-[11px] text-[var(--text-muted)] px-1.5 py-0.5 rounded bg-[var(--bg-raised)]">
+                {cloudSyncLabel}
               </span>
             )}
             <button

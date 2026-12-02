@@ -3,16 +3,36 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
+  Copy,
   Cpu,
   Download,
   Info,
+  KeyRound,
   Link2,
   Plus,
+  QrCode,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
   Trash2,
   Upload,
   Wallet as WalletIcon,
 } from 'lucide-react';
-import type { AIMode, OllamaStatus } from '@/lib/ai/ollama-provider';
+import QRCode from 'qrcode';
+import type { AIMode, AIProviderPref } from '@/lib/ai/ollama-provider';
+import { loadEmbeddedModel, unloadEmbeddedModel } from '@/lib/ai/embedded-llm';
+import { generateSyncPhrase, normalizeSyncPhrase, validateSyncPhrase } from '@/lib/cloud-sync/chain';
+import { CLOUD_URL, isCloudSyncConfigured } from '@/lib/cloud-sync/config';
+import {
+  claimLinkCode,
+  createLinkCode,
+  listLinkedDevices,
+  revokeLinkedDevice,
+  syncNow,
+  type LinkedDeviceInfo,
+} from '@/lib/cloud-sync/engine';
+import { localGetSyncConfig, localSetSyncConfig, type CloudSyncConfig } from '@/lib/local-runtime/vault';
+import { AI_ENABLED, APP_VERSION } from '@/lib/variant';
 import {
   getAiStatus,
   getSavedAiPrefs,
@@ -20,6 +40,7 @@ import {
   saveAiPrefs,
   setSyncServerUrl,
   testAiConnection,
+  type ExtendedAiStatus,
 } from '@/lib/local-runtime/client';
 import {
   downloadBackupFile,
@@ -74,13 +95,7 @@ interface SettingsViewProps {
   }) => Promise<void>;
   onDeleteCategory: (id: string) => Promise<void>;
   onImportBackup: (rawText: string, format: 'json' | 'csv') => Promise<void>;
-}
-
-interface OllamaStatusState {
-  available: boolean;
-  baseUrl: string;
-  model: string;
-  localEngineActive: boolean;
+  onReloadBootstrap?: () => Promise<void>;
 }
 
 export function SettingsView({
@@ -97,6 +112,7 @@ export function SettingsView({
   onCreateCategory,
   onDeleteCategory,
   onImportBackup,
+  onReloadBootstrap,
 }: SettingsViewProps) {
   // Wallet form
   const [walletName, setWalletName] = useState('');
@@ -120,12 +136,28 @@ export function SettingsView({
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
 
-  // Ollama status
-  const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
+  // AI status
+  const [ollamaStatus, setOllamaStatus] = useState<ExtendedAiStatus | null>(null);
   const [preferredModel, setPreferredModel] = useState('');
   const [aiMode, setAiMode] = useState<AIMode>('auto');
+  const [aiProvider, setAiProvider] = useState<AIProviderPref>('auto');
+  const [ollamaUrl, setOllamaUrl] = useState('');
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<string | null>(null);
+  const [embedProgress, setEmbedProgress] = useState<number | null>(null);
+  const [embedError, setEmbedError] = useState<string | null>(null);
+
+  // Cloud sync state
+  const [syncCfg, setSyncCfg] = useState<CloudSyncConfig>({ mode: 'off' });
+  const [joinPhrase, setJoinPhrase] = useState('');
+  const [linkCodeInput, setLinkCodeInput] = useState('');
+  const [generatedCode, setGeneratedCode] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [linkedDevices, setLinkedDevices] = useState<LinkedDeviceInfo[]>([]);
+  const [showPhrase, setShowPhrase] = useState(false);
+  const [phraseQrSvg, setPhraseQrSvg] = useState<string>('');
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   // Optional sync server URL
   const [syncUrl, setSyncUrl] = useState('');
@@ -133,24 +165,50 @@ export function SettingsView({
 
   useEffect(() => {
     let active = true;
-    const saved = getSavedAiPrefs();
-    setAiMode(saved.mode);
-    if (saved.model) setPreferredModel(saved.model);
+    if (AI_ENABLED) {
+      const saved = getSavedAiPrefs();
+      setAiMode(saved.mode);
+      setAiProvider(saved.provider);
+      setOllamaUrl(saved.ollamaUrl);
+      if (saved.model) setPreferredModel(saved.model);
 
-    getAiStatus(saved.model || undefined).then((data) => {
-      if (!active) return;
-      setOllamaStatus(data);
-      if (!saved.model && data.model) {
-        setPreferredModel(data.model);
-      }
-    });
+      getAiStatus(saved.model || undefined).then((data) => {
+        if (!active) return;
+        setOllamaStatus(data);
+        if (!saved.model && data.model) {
+          setPreferredModel(data.model);
+        }
+      });
+    }
     getSyncServerUrl().then((url) => {
       if (active) setSyncUrl(url);
+    });
+    localGetSyncConfig().then((cfg) => {
+      if (!active) return;
+      setSyncCfg(cfg);
+      if (cfg.mode === 'account' && isCloudSyncConfigured()) {
+        listLinkedDevices()
+          .then((devs) => {
+            if (active) setLinkedDevices(devs);
+          })
+          .catch(() => undefined);
+      }
     });
     return () => {
       active = false;
     };
   }, [isOnline]);
+
+  useEffect(() => {
+    if (!showPhrase || !syncCfg.chainPhrase) {
+      setPhraseQrSvg('');
+      return;
+    }
+    const qrPayload = `${CLOUD_URL}/app/#sync-chain=${encodeURIComponent(syncCfg.chainPhrase)}`;
+    QRCode.toDataURL(qrPayload, { margin: 1, width: 168 })
+      .then((url) => setPhraseQrSvg(url))
+      .catch(() => setPhraseQrSvg(''));
+  }, [showPhrase, syncCfg.chainPhrase]);
 
   async function handleTestOllama() {
     setTestingAi(true);
@@ -169,6 +227,178 @@ export function SettingsView({
       setAiTestResult('تعذر الاتصال بخادم Ollama، المحرك المحلي يعمل كبديل تلقائي');
     } finally {
       setTestingAi(false);
+    }
+  }
+
+  async function handleToggleEmbeddedModel() {
+    setEmbedError(null);
+    if (ollamaStatus?.embedded?.loaded) {
+      await unloadEmbeddedModel();
+      const updated = await getAiStatus(preferredModel || undefined);
+      setOllamaStatus(updated);
+      return;
+    }
+    try {
+      setEmbedProgress(0);
+      const allowRemote = !ollamaStatus?.embedded?.present;
+      await loadEmbeddedModel((pct) => setEmbedProgress(pct), allowRemote);
+      const updated = await getAiStatus(preferredModel || undefined);
+      setOllamaStatus(updated);
+    } catch (err) {
+      setEmbedError(err instanceof Error ? err.message : 'تعذر تحميل النموذج المدمج');
+    } finally {
+      setEmbedProgress(null);
+    }
+  }
+
+  async function refreshSyncConfig() {
+    const cfg = await localGetSyncConfig();
+    setSyncCfg(cfg);
+    if (cfg.mode === 'account' && isCloudSyncConfigured()) {
+      const devs = await listLinkedDevices().catch(() => []);
+      setLinkedDevices(devs);
+    } else {
+      setLinkedDevices([]);
+    }
+  }
+
+  async function handleCreateChain() {
+    setSyncBusy(true);
+    setSyncError(null);
+    setSyncNotice(null);
+    try {
+      const phrase = generateSyncPhrase();
+      await localSetSyncConfig({
+        mode: 'chain',
+        chainPhrase: phrase,
+        cursor: undefined,
+        lastPushAt: undefined,
+      });
+      await syncNow();
+      await refreshSyncConfig();
+      setShowPhrase(true);
+      setSyncNotice('تم إنشاء سلسلة المزامنة وتشفير البيانات بنجاح');
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'تعذر إنشاء سلسلة المزامنة');
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleJoinChain(e: React.FormEvent) {
+    e.preventDefault();
+    setSyncError(null);
+    setSyncNotice(null);
+    const cleaned = normalizeSyncPhrase(joinPhrase);
+    if (!validateSyncPhrase(cleaned)) {
+      setSyncError('عبارة المزامنة غير صالحة، تأكد من إدخال 24 كلمة صحيحة');
+      return;
+    }
+    setSyncBusy(true);
+    try {
+      await localSetSyncConfig({
+        mode: 'chain',
+        chainPhrase: cleaned,
+        cursor: undefined,
+        lastPushAt: undefined,
+      });
+      await syncNow();
+      await refreshSyncConfig();
+      await onReloadBootstrap?.();
+      setJoinPhrase('');
+      setSyncNotice('تم ربط الجهاز ومزامنة البيانات بنجاح');
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'تعذر ربط السلسلة');
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleClaimCode(e: React.FormEvent) {
+    e.preventDefault();
+    setSyncError(null);
+    setSyncNotice(null);
+    const code = linkCodeInput.trim().toUpperCase();
+    if (code.length < 6) {
+      setSyncError('أدخل رمز الربط المكوّن من 8 أحرف');
+      return;
+    }
+    setSyncBusy(true);
+    try {
+      const res = await claimLinkCode(code, 'جهاز مصروفات');
+      await localSetSyncConfig({
+        mode: 'account',
+        deviceToken: res.deviceToken,
+        accountEmail: res.email,
+        cursor: undefined,
+        lastPushAt: undefined,
+      });
+      await syncNow();
+      await refreshSyncConfig();
+      await onReloadBootstrap?.();
+      setLinkCodeInput('');
+      setSyncNotice('تم ربط الجهاز بحسابك السحابي بنجاح');
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'تعذر التحقق من رمز الربط');
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleManualSyncNow() {
+    setSyncBusy(true);
+    setSyncError(null);
+    setSyncNotice(null);
+    try {
+      const res = await syncNow();
+      await refreshSyncConfig();
+      await onReloadBootstrap?.();
+      if (res.error) {
+        setSyncError(res.error);
+      } else {
+        setSyncNotice(`تمت المزامنة (سحب ${res.pulled} / رفع ${res.pushed})`);
+      }
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'تعذرت المزامنة');
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleStopSync() {
+    await localSetSyncConfig({
+      mode: 'off',
+      chainPhrase: undefined,
+      deviceToken: undefined,
+      accountEmail: undefined,
+      cursor: undefined,
+      lastPushAt: undefined,
+    });
+    setShowPhrase(false);
+    setGeneratedCode(null);
+    await refreshSyncConfig();
+    setSyncNotice('تم إيقاف المزامنة السحابية، بياناتك محفوظة محلياً');
+  }
+
+  async function handleCreateDeviceCode() {
+    setSyncBusy(true);
+    setSyncError(null);
+    try {
+      const res = await createLinkCode();
+      setGeneratedCode({ code: res.code, expiresAt: res.expiresAt });
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'تعذر إنشاء رمز الربط');
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleRevokeDevice(id: string) {
+    try {
+      await revokeLinkedDevice(id);
+      await refreshSyncConfig();
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'تعذر إلغاء ربط الجهاز');
     }
   }
 
@@ -581,67 +811,108 @@ export function SettingsView({
           )}
         </div>
 
-        <div className="ledger-card rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Cpu size={18} strokeWidth={1.5} className="text-[var(--accent)]" />
-              <h2 className="text-base font-medium text-[var(--text-primary)]">
-                حالة الذكاء الاصطناعي المحلي
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              disabled={testingAi}
-              onClick={handleTestOllama}
-              className="ledger-btn-secondary h-8 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
-            >
-              {testingAi ? 'جاري الاختبار' : 'اختبار Ollama الآن'}
-            </button>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-2.5 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-[var(--text-secondary)]">محرك الدارجة المحلي</span>
-              <span className="text-xs px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
-                نشط دائماً
-              </span>
-            </div>
-
+        {AI_ENABLED && (
+          <div className="ledger-card rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--text-secondary)]">
-                خادم Ollama (<bdi dir="ltr">{ollamaStatus?.model || 'qwen2.5-coder:1.5b'}</bdi>)
-              </span>
-              <span
-                className={`text-xs px-2 py-0.5 rounded ${
-                  ollamaStatus?.available
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'bg-[var(--bg-raised)] text-[var(--text-muted)]'
-                }`}
+              <div className="flex items-center gap-2">
+                <Cpu size={18} strokeWidth={1.5} className="text-[var(--accent)]" />
+                <h2 className="text-base font-medium text-[var(--text-primary)]">
+                  حالة الذكاء الاصطناعي المحلي
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                disabled={testingAi}
+                onClick={handleTestOllama}
+                className="ledger-btn-secondary h-8 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
               >
-                {ollamaStatus?.available ? 'متصل' : 'غير متصل (الاعتماد على المحرك المحلي)'}
-              </span>
+                {testingAi ? 'جاري الاختبار' : 'اختبار Ollama الآن'}
+              </button>
             </div>
 
-            {ollamaStatus && ollamaStatus.installedModels.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-3 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--text-secondary)]">محرك الدارجة المحلي</span>
+                <span className="text-xs px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
+                  نشط دائماً
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-secondary)]">
+                  خادم Ollama (<bdi dir="ltr">{ollamaStatus?.model || 'qwen2.5-coder:1.5b'}</bdi>)
+                </span>
+                <span
+                  className={`text-xs px-2 py-0.5 rounded ${
+                    ollamaStatus?.available
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-raised)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {ollamaStatus?.available ? 'متصل' : 'غير متصل'}
+                </span>
+              </div>
+
+              <div className="pt-2 border-t border-[var(--hairline)] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm text-[var(--text-primary)]">
+                      النموذج المدمج (<bdi dir="ltr">Qwen2.5 1.5B</bdi>)
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)]">
+                      {ollamaStatus?.embedded?.loaded
+                        ? 'جاهز في الذاكرة للعمل دون إنترنت'
+                        : ollamaStatus?.embedded?.present
+                          ? 'مضمّن داخل التطبيق وجاهز للتشغيل'
+                          : 'متاح للتحميل التلقائي عند الحاجة'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={embedProgress !== null}
+                    onClick={handleToggleEmbeddedModel}
+                    className="ledger-btn-secondary h-8 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
+                  >
+                    {embedProgress !== null
+                      ? `جاري التحميل ${embedProgress}%`
+                      : ollamaStatus?.embedded?.loaded
+                        ? 'تفريغ من الذاكرة'
+                        : 'تحميل وتشغيل النموذج'}
+                  </button>
+                </div>
+
+                {embedProgress !== null && (
+                  <div className="w-full h-1.5 rounded-full bg-[var(--bg-raised)] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--accent)] transition-all"
+                      style={{ width: `${embedProgress}%` }}
+                    />
+                  </div>
+                )}
+                {embedError && (
+                  <div className="text-xs text-[var(--negative)]">{embedError}</div>
+                )}
+              </div>
+
               <div className="pt-2 border-t border-[var(--hairline)] grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs text-[var(--text-muted)] mb-1">
-                    النموذج المستخدم ({ollamaStatus.installedModels.length} مثبت)
+                    المزوّد المفضّل
                   </label>
                   <select
-                    value={preferredModel || ollamaStatus.model}
+                    value={aiProvider}
                     onChange={(e) => {
-                      setPreferredModel(e.target.value);
-                      saveAiPrefs({ model: e.target.value });
+                      const next = e.target.value as AIProviderPref;
+                      setAiProvider(next);
+                      saveAiPrefs({ provider: next });
                     }}
-                    className="ledger-input w-full h-9 px-2.5 rounded-lg text-xs font-mono-num"
+                    className="ledger-input w-full h-9 px-2.5 rounded-lg text-xs"
                   >
-                    {ollamaStatus.installedModels.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
+                    <option value="auto">تلقائي (Ollama ثم المدمج)</option>
+                    <option value="ollama">Ollama فقط</option>
+                    <option value="embedded">النموذج المدمج فقط</option>
+                    <option value="local">محلي سريع فقط</option>
                   </select>
                 </div>
 
@@ -663,17 +934,311 @@ export function SettingsView({
                     <option value="local-only">محلي سريع فقط</option>
                   </select>
                 </div>
+
+                {ollamaStatus && ollamaStatus.installedModels.length > 0 && (
+                  <div>
+                    <label className="block text-xs text-[var(--text-muted)] mb-1">
+                      نموذج Ollama ({ollamaStatus.installedModels.length} مثبت)
+                    </label>
+                    <select
+                      value={preferredModel || ollamaStatus.model}
+                      onChange={(e) => {
+                        setPreferredModel(e.target.value);
+                        saveAiPrefs({ model: e.target.value });
+                      }}
+                      className="ledger-input w-full h-9 px-2.5 rounded-lg text-xs font-mono-num"
+                    >
+                      {ollamaStatus.installedModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs text-[var(--text-muted)] mb-1">
+                    رابط Ollama مخصّص (اختياري)
+                  </label>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={ollamaUrl}
+                    onChange={(e) => {
+                      setOllamaUrl(e.target.value);
+                      saveAiPrefs({ ollamaUrl: e.target.value.trim() });
+                    }}
+                    placeholder="http://127.0.0.1:11434"
+                    className="ledger-input w-full h-9 px-2.5 rounded-lg text-xs text-end"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                عند تشغيل Ollama على المتصفح، تأكد من تفعيل <bdi dir="ltr" className="font-mono-num">OLLAMA_ORIGINS=*</bdi>.
+              </p>
+            </div>
+
+            {aiTestResult && (
+              <div className="p-2.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs">
+                {aiTestResult}
               </div>
             )}
           </div>
+        )}
+      </section>
 
-          {aiTestResult && (
-            <div className="p-2.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs">
-              {aiTestResult}
+      {/* Cross-Device Cloud Sync */}
+      {isCloudSyncConfigured() && (
+        <section className="ledger-card rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <RefreshCw size={18} strokeWidth={1.5} className="text-[var(--accent)]" />
+              <h2 className="text-base font-medium text-[var(--text-primary)]">
+                المزامنة بين الأجهزة
+              </h2>
+            </div>
+            <span
+              className={`text-xs px-2.5 py-1 rounded-md ${
+                syncCfg.mode === 'off'
+                  ? 'bg-[var(--bg-raised)] text-[var(--text-muted)]'
+                  : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              }`}
+            >
+              {syncCfg.mode === 'chain'
+                ? 'سلسلة مشفّرة (24 كلمة)'
+                : syncCfg.mode === 'account'
+                  ? 'حساب سحابي متزامن'
+                  : 'محلي فقط على هذا الجهاز'}
+            </span>
+          </div>
+
+          {syncCfg.mode === 'off' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-3">
+                <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                  <ShieldCheck size={16} strokeWidth={1.5} className="text-[var(--accent)]" />
+                  <span>سلسلة مزامنة جديدة (بدون حساب)</span>
+                </div>
+                <p className="text-xs text-[var(--text-muted)]">
+                  أنشئ عبارة من 24 كلمة لتشفير بياناتك ومزامنتها مع أجهزتك بأسلوب Brave دون تسجيل بريد.
+                </p>
+                <button
+                  type="button"
+                  disabled={syncBusy}
+                  onClick={handleCreateChain}
+                  className="ledger-btn-primary w-full h-9 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
+                >
+                  {syncBusy ? 'جاري الإنشاء' : 'إنشاء سلسلة مزامنة (24 كلمة)'}
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleJoinChain}
+                className="p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-3"
+              >
+                <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                  <KeyRound size={16} strokeWidth={1.5} className="text-[var(--accent)]" />
+                  <span>الربط بعبارة 24 كلمة</span>
+                </div>
+                <textarea
+                  rows={2}
+                  dir="ltr"
+                  value={joinPhrase}
+                  onChange={(e) => setJoinPhrase(e.target.value)}
+                  placeholder="word1 word2 ... word24"
+                  className="ledger-input w-full p-2.5 rounded-lg text-xs font-mono-num text-end"
+                />
+                <button
+                  type="submit"
+                  disabled={syncBusy || !joinPhrase.trim()}
+                  className="ledger-btn-secondary w-full h-9 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
+                >
+                  ربط هذا الجهاز بالسلسلة
+                </button>
+              </form>
+
+              <form
+                onSubmit={handleClaimCode}
+                className="p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-3"
+              >
+                <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                  <Smartphone size={16} strokeWidth={1.5} className="text-[var(--accent)]" />
+                  <span>الربط برمز حساب سحابي</span>
+                </div>
+                <input
+                  type="text"
+                  dir="ltr"
+                  maxLength={10}
+                  value={linkCodeInput}
+                  onChange={(e) => setLinkCodeInput(e.target.value.toUpperCase())}
+                  placeholder="ABCD1234"
+                  className="ledger-input w-full h-9 px-3 rounded-lg text-sm font-mono-num text-center uppercase tracking-widest"
+                />
+                <button
+                  type="submit"
+                  disabled={syncBusy || !linkCodeInput.trim()}
+                  className="ledger-btn-secondary w-full h-9 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
+                >
+                  تأكيد رمز الربط
+                </button>
+              </form>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1 text-xs">
+                  {syncCfg.accountEmail && (
+                    <div className="text-[var(--text-primary)] font-medium">
+                      الحساب: <bdi dir="ltr">{syncCfg.accountEmail}</bdi>
+                    </div>
+                  )}
+                  <div className="text-[var(--text-muted)]">
+                    آخر مزامنة:{' '}
+                    {syncCfg.lastSyncAt
+                      ? new Date(syncCfg.lastSyncAt).toLocaleString('ar-DZ')
+                      : 'لم تتم بعد'}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={syncBusy}
+                    onClick={handleManualSyncNow}
+                    className="ledger-btn-primary h-9 px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RefreshCw size={14} strokeWidth={1.5} />
+                    <span>{syncBusy ? 'جاري المزامنة' : 'مزامنة الآن'}</span>
+                  </button>
+                  {syncCfg.mode === 'chain' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPhrase((v) => !v)}
+                      className="ledger-btn-secondary h-9 px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5"
+                    >
+                      <QrCode size={14} strokeWidth={1.5} />
+                      <span>{showPhrase ? 'إخفاء العبارة' : 'عرض العبارة والرمز'}</span>
+                    </button>
+                  )}
+                  {syncCfg.mode === 'account' && (
+                    <button
+                      type="button"
+                      disabled={syncBusy}
+                      onClick={handleCreateDeviceCode}
+                      className="ledger-btn-secondary h-9 px-3.5 rounded-lg text-xs font-medium"
+                    >
+                      إنشاء رمز ربط لجهاز جديد
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleStopSync}
+                    className="h-9 px-3.5 rounded-lg text-xs font-medium border border-[var(--hairline)] text-[var(--negative)] hover:bg-[var(--negative-soft)]"
+                  >
+                    إيقاف المزامنة
+                  </button>
+                </div>
+              </div>
+
+              {showPhrase && syncCfg.chainPhrase && (
+                <div className="p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] flex flex-col sm:flex-row items-center gap-4">
+                  {phraseQrSvg && (
+                    <img
+                      src={phraseQrSvg}
+                      alt="رمز QR لسلسلة المزامنة"
+                      className="w-36 h-36 rounded-lg bg-white p-1.5 shrink-0"
+                    />
+                  )}
+                  <div className="flex-1 space-y-2 w-full">
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      احفظ هذه الكلمات الـ 24 في مكان آمن لربط أجهزتك الأخرى:
+                    </div>
+                    <div className="p-3 rounded-lg bg-[var(--bg-card)] border border-[var(--hairline)] text-xs font-mono-num leading-relaxed select-all">
+                      <bdi dir="ltr">{syncCfg.chainPhrase}</bdi>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(syncCfg.chainPhrase || '');
+                        setSyncNotice('تم نسخ عبارة المزامنة');
+                      }}
+                      className="ledger-btn-secondary h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5"
+                    >
+                      <Copy size={14} strokeWidth={1.5} />
+                      <span>نسخ العبارة</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {generatedCode && syncCfg.mode === 'account' && (
+                <div className="p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs text-[var(--text-muted)]">
+                      أدخل هذا الرمز في التطبيق على جهازك الآخر (صالح لمدة 10 دقائق):
+                    </div>
+                    <div className="text-xl font-mono-num font-semibold tracking-widest mt-1">
+                      <bdi dir="ltr">{generatedCode.code}</bdi>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(generatedCode.code);
+                      setSyncNotice('تم نسخ رمز الربط');
+                    }}
+                    className="ledger-btn-secondary h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5"
+                  >
+                    <Copy size={14} strokeWidth={1.5} />
+                    <span>نسخ</span>
+                  </button>
+                </div>
+              )}
+
+              {syncCfg.mode === 'account' && linkedDevices.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs text-[var(--text-muted)]">الأجهزة المرتبطة بالحساب:</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {linkedDevices.map((dev) => (
+                      <div
+                        key={dev.id}
+                        className="p-3 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-[var(--text-primary)] truncate">
+                            {dev.label}
+                          </div>
+                          <div className="text-[var(--text-muted)]">
+                            تاريخ الربط: {new Date(dev.createdAt).toLocaleDateString('ar-DZ')}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRevokeDevice(dev.id)}
+                          className="text-[var(--negative)] hover:underline shrink-0"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
-        </div>
-      </section>
+
+          {syncNotice && (
+            <div className="p-2.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs">
+              {syncNotice}
+            </div>
+          )}
+          {syncError && (
+            <div className="p-2.5 rounded-lg bg-[var(--negative-soft)] text-[var(--negative)] text-xs">
+              {syncError}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Optional Sync Server + App Info */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -718,7 +1283,7 @@ export function SettingsView({
           <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-2 text-sm">
             <div className="flex items-center justify-between">
               <span className="text-[var(--text-secondary)]">الإصدار</span>
-              <span className="font-mono-num text-xs text-[var(--text-primary)]">1.0.0</span>
+              <span className="font-mono-num text-xs text-[var(--text-primary)]">{APP_VERSION}</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[var(--text-secondary)]">الترخيص</span>

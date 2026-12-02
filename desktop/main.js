@@ -5,7 +5,7 @@ const { pathToFileURL } = require('url');
 
 const WEB_ROOT = path.resolve(__dirname, 'app-web');
 
-// Must be called before app.whenReady() so IndexedDB and crypto.subtle work at masrofat://app/
+// Must be called before app.whenReady() so IndexedDB, crypto.subtle, and SharedArrayBuffer work at masrofat://app/
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'masrofat',
@@ -18,6 +18,13 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+function getModelsDir() {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'models');
+  }
+  return path.resolve(__dirname, '..', '.models');
+}
+
 function resolveStaticFile(requestUrl) {
   const parsed = new URL(requestUrl);
   let pathname = decodeURIComponent(parsed.pathname || '/');
@@ -25,10 +32,22 @@ function resolveStaticFile(requestUrl) {
     pathname = '/index.html';
   }
 
+  if (pathname.startsWith('/models/')) {
+    const relModel = pathname.slice('/models/'.length).replace(/^\/+/, '');
+    const modelsDir = getModelsDir();
+    const modelCandidate = path.resolve(modelsDir, relModel);
+    if (
+      modelCandidate.startsWith(modelsDir + path.sep) &&
+      fs.existsSync(modelCandidate) &&
+      fs.statSync(modelCandidate).isFile()
+    ) {
+      return modelCandidate;
+    }
+  }
+
   const relativePath = pathname.replace(/^\/+/, '');
   const candidate = path.resolve(WEB_ROOT, relativePath);
 
-  // Prevent path traversal outside WEB_ROOT
   if (candidate !== WEB_ROOT && !candidate.startsWith(WEB_ROOT + path.sep)) {
     return path.join(WEB_ROOT, 'index.html');
   }
@@ -46,7 +65,6 @@ function resolveStaticFile(requestUrl) {
     }
   }
 
-  // Handle extensionless routes exported as <route>.html
   const htmlCandidate = candidate + '.html';
   if (
     htmlCandidate.startsWith(WEB_ROOT + path.sep) &&
@@ -56,12 +74,22 @@ function resolveStaticFile(requestUrl) {
     return htmlCandidate;
   }
 
-  // Clean SPA fallback
   return path.join(WEB_ROOT, 'index.html');
 }
 
 function isExternalHttpUrl(targetUrl) {
   return targetUrl.startsWith('https://') || targetUrl.startsWith('http://');
+}
+
+function withIsolationHeaders(response) {
+  const headers = new Headers(response.headers);
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function createWindow() {
@@ -97,9 +125,25 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  protocol.handle('masrofat', (request) => {
+  protocol.handle('masrofat', async (request) => {
+    const parsed = new URL(request.url);
+    if (parsed.pathname.startsWith('/__ollama/')) {
+      const targetPath = parsed.pathname.slice('/__ollama'.length) + parsed.search;
+      const targetUrl = `http://127.0.0.1:11434${targetPath}`;
+      const init = {
+        method: request.method,
+        headers: request.headers,
+      };
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        init.body = await request.arrayBuffer();
+      }
+      const res = await fetch(targetUrl, init);
+      return withIsolationHeaders(res);
+    }
+
     const filePath = resolveStaticFile(request.url);
-    return net.fetch(pathToFileURL(filePath).toString());
+    const res = await net.fetch(pathToFileURL(filePath).toString());
+    return withIsolationHeaders(res);
   });
 
   createWindow();

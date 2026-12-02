@@ -46,6 +46,40 @@ const DEFAULT_INCOME_CATEGORIES: Array<{ name: string; icon: string; color: stri
   { name: 'مصادر دخل أخرى', icon: 'coins', color: '#90BE6D' },
 ];
 
+export type SyncEntityType =
+  | 'category'
+  | 'wallet'
+  | 'transaction'
+  | 'budget'
+  | 'outing'
+  | 'recurring'
+  | 'rule';
+
+export interface DeletedRecord {
+  userId: string;
+  entity: SyncEntityType;
+  id: string;
+  deletedAt: string;
+}
+
+export interface SyncRecord {
+  entity: SyncEntityType;
+  id: string;
+  updatedAt: string;
+  deleted?: boolean;
+  data?: Record<string, unknown>;
+}
+
+export interface CloudSyncConfig {
+  mode: 'off' | 'account' | 'chain';
+  chainPhrase?: string;
+  deviceToken?: string;
+  accountEmail?: string;
+  cursor?: string;
+  lastPushAt?: string;
+  lastSyncAt?: string;
+}
+
 interface StoredUser extends User {
   passwordHash: string;
 }
@@ -53,6 +87,7 @@ interface StoredUser extends User {
 interface VaultState {
   currentUserId: string | null;
   syncServerUrl: string;
+  syncConfig: CloudSyncConfig;
   users: StoredUser[];
   categories: Category[];
   wallets: Wallet[];
@@ -61,12 +96,14 @@ interface VaultState {
   outings: Outing[];
   recurringExpenses: RecurringExpense[];
   userCategoryRules: UserCategoryRule[];
+  deletedRecords: DeletedRecord[];
 }
 
 function createEmptyVault(): VaultState {
   return {
     currentUserId: null,
     syncServerUrl: '',
+    syncConfig: { mode: 'off' },
     users: [],
     categories: [],
     wallets: [],
@@ -75,6 +112,7 @@ function createEmptyVault(): VaultState {
     outings: [],
     recurringExpenses: [],
     userCategoryRules: [],
+    deletedRecords: [],
   };
 }
 
@@ -117,6 +155,7 @@ async function readVault(): Promise<VaultState> {
         resolve({
           currentUserId: raw.currentUserId ?? null,
           syncServerUrl: raw.syncServerUrl ?? '',
+          syncConfig: raw.syncConfig ?? { mode: 'off' },
           users: Array.isArray(raw.users) ? raw.users : [],
           categories: Array.isArray(raw.categories) ? raw.categories : [],
           wallets: Array.isArray(raw.wallets) ? raw.wallets : [],
@@ -125,6 +164,7 @@ async function readVault(): Promise<VaultState> {
           outings: Array.isArray(raw.outings) ? raw.outings : [],
           recurringExpenses: Array.isArray(raw.recurringExpenses) ? raw.recurringExpenses : [],
           userCategoryRules: Array.isArray(raw.userCategoryRules) ? raw.userCategoryRules : [],
+          deletedRecords: Array.isArray(raw.deletedRecords) ? raw.deletedRecords : [],
         });
       }
     };
@@ -373,12 +413,45 @@ export async function localLogin(email: string, password: string): Promise<User>
   if (!user) {
     throw new Error('بيانات الدخول غير صحيحة');
   }
+  if (!user.passwordHash) {
+    throw new Error('هذا الحساب يستخدم تسجيل الدخول السحابي');
+  }
 
   const ok = await verifyPasswordLocal(password, user.passwordHash);
   if (!ok) {
     throw new Error('بيانات الدخول غير صحيحة');
   }
 
+  vault.currentUserId = user.id;
+  await writeVault(vault);
+  return toPublicUser(user);
+}
+
+export async function localLoginExternal(params: {
+  email: string;
+  name?: string;
+  provider?: 'google' | 'cloud';
+}): Promise<User> {
+  const normalizedEmail = params.email.trim().toLowerCase();
+  if (!normalizedEmail) {
+    throw new Error('البريد الإلكتروني مطلوب');
+  }
+
+  const vault = await readVault();
+  let user = vault.users.find((u) => u.email === normalizedEmail);
+  if (!user) {
+    const now = new Date().toISOString();
+    user = {
+      id: makeId(),
+      name: (params.name || normalizedEmail.split('@')[0] || 'مستخدم').trim(),
+      email: normalizedEmail,
+      passwordHash: '',
+      currency: 'DZD',
+      createdAt: now,
+    };
+    vault.users.push(user);
+    seedDefaultsForUser(vault, user.id, now);
+  }
   vault.currentUserId = user.id;
   await writeVault(vault);
   return toPublicUser(user);
@@ -669,11 +742,26 @@ export async function localUpdateTransaction(
   return { ...tx };
 }
 
+function addTombstone(vault: VaultState, userId: string, entity: SyncEntityType, id: string, now: string): void {
+  const existing = vault.deletedRecords.find(
+    (d) => d.userId === userId && d.entity === entity && d.id === id
+  );
+  if (existing) {
+    if (now > existing.deletedAt) existing.deletedAt = now;
+  } else {
+    vault.deletedRecords.push({ userId, entity, id, deletedAt: now });
+  }
+}
+
 export async function localDeleteTransaction(id: string): Promise<void> {
   const vault = await readVault();
   const user = requireCurrentUser(vault);
-  vault.transactions = vault.transactions.filter((t) => !(t.id === id && t.userId === user.id));
-  await writeVault(vault);
+  const exists = vault.transactions.some((t) => t.id === id && t.userId === user.id);
+  if (exists) {
+    vault.transactions = vault.transactions.filter((t) => !(t.id === id && t.userId === user.id));
+    addTombstone(vault, user.id, 'transaction', id, new Date().toISOString());
+    await writeVault(vault);
+  }
 }
 
 export async function localCreateOuting(payload: {
@@ -731,10 +819,15 @@ export async function localUpdateOuting(
 export async function localDeleteOuting(id: string): Promise<void> {
   const vault = await readVault();
   const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+  const exists = vault.outings.some((o) => o.id === id && o.userId === user.id);
+  if (!exists) return;
   vault.outings = vault.outings.filter((o) => !(o.id === id && o.userId === user.id));
+  addTombstone(vault, user.id, 'outing', id, now);
   for (const tx of vault.transactions) {
     if (tx.userId === user.id && tx.outingId === id) {
       tx.outingId = null;
+      tx.updatedAt = now;
     }
   }
   await writeVault(vault);
@@ -822,9 +915,12 @@ export async function localToggleRecurring(id: string, isActive: boolean): Promi
 export async function localDeleteRecurring(id: string): Promise<void> {
   const vault = await readVault();
   const user = requireCurrentUser(vault);
+  const exists = vault.recurringExpenses.some((r) => r.id === id && r.userId === user.id);
+  if (!exists) return;
   vault.recurringExpenses = vault.recurringExpenses.filter(
     (r) => !(r.id === id && r.userId === user.id)
   );
+  addTombstone(vault, user.id, 'recurring', id, new Date().toISOString());
   await writeVault(vault);
 }
 
@@ -911,6 +1007,7 @@ export async function localDeleteWallet(id: string): Promise<void> {
     throw new Error('لا يمكن حذف المحفظة الافتراضية');
   }
   vault.wallets = vault.wallets.filter((w) => !(w.id === id && w.userId === user.id));
+  addTombstone(vault, user.id, 'wallet', id, new Date().toISOString());
   await writeVault(vault);
 }
 
@@ -943,10 +1040,13 @@ export async function localDeleteCategory(id: string): Promise<void> {
   const user = requireCurrentUser(vault);
   const target = vault.categories.find((c) => c.id === id && c.userId === user.id);
   if (!target || target.isDefault) return;
+  const now = new Date().toISOString();
   vault.categories = vault.categories.filter((c) => !(c.id === id && c.userId === user.id));
+  addTombstone(vault, user.id, 'category', id, now);
   for (const tx of vault.transactions) {
     if (tx.userId === user.id && tx.categoryId === id) {
       tx.categoryId = null;
+      tx.updatedAt = now;
     }
   }
   await writeVault(vault);
@@ -1103,4 +1203,274 @@ export async function localSetSyncServerUrl(url: string): Promise<void> {
   const vault = await readVault();
   vault.syncServerUrl = url.trim();
   await writeVault(vault);
+}
+
+export async function localGetSyncConfig(): Promise<CloudSyncConfig> {
+  const vault = await readVault();
+  return { ...(vault.syncConfig || { mode: 'off' }) };
+}
+
+export async function localSetSyncConfig(patch: Partial<CloudSyncConfig>): Promise<CloudSyncConfig> {
+  const vault = await readVault();
+  vault.syncConfig = {
+    ...(vault.syncConfig || { mode: 'off' }),
+    ...patch,
+  };
+  await writeVault(vault);
+  return { ...vault.syncConfig };
+}
+
+function stripUserId<T extends { userId?: string }>(obj: T): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...obj };
+  delete copy.userId;
+  return copy;
+}
+
+export async function localExportSyncRecords(sinceIso: string | null): Promise<SyncRecord[]> {
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const out: SyncRecord[] = [];
+  const after = sinceIso || '';
+
+  const pushIfNewer = (
+    entity: SyncEntityType,
+    item: { id: string; userId: string; createdAt?: string; updatedAt?: string }
+  ) => {
+    if (item.userId !== user.id) return;
+    const updatedAt = item.updatedAt || item.createdAt || '';
+    if (!after || updatedAt > after) {
+      out.push({
+        entity,
+        id: item.id,
+        updatedAt,
+        data: stripUserId(item),
+      });
+    }
+  };
+
+  for (const c of vault.categories) pushIfNewer('category', c as Category & { updatedAt?: string });
+  for (const w of vault.wallets) pushIfNewer('wallet', w as Wallet & { updatedAt?: string });
+  for (const t of vault.transactions) pushIfNewer('transaction', t);
+  for (const b of vault.budgets) pushIfNewer('budget', b);
+  for (const o of vault.outings) pushIfNewer('outing', o);
+  for (const r of vault.recurringExpenses) pushIfNewer('recurring', r);
+  for (const u of vault.userCategoryRules) pushIfNewer('rule', u);
+
+  for (const d of vault.deletedRecords) {
+    if (d.userId !== user.id) continue;
+    if (!after || d.deletedAt > after) {
+      out.push({
+        entity: d.entity,
+        id: d.id,
+        updatedAt: d.deletedAt,
+        deleted: true,
+      });
+    }
+  }
+
+  return out;
+}
+
+function dedupeUserEntities(vault: VaultState, userId: string, now: string): void {
+  // 1. Dedupe default categories by (type, name) keeping lexicographically smallest id
+  const catRemap = new Map<string, string>();
+  const defaultCatsByKey = new Map<string, Category[]>();
+  for (const c of vault.categories) {
+    if (c.userId !== userId || !c.isDefault) continue;
+    const key = `${c.type}:${c.name}`;
+    const list = defaultCatsByKey.get(key) || [];
+    list.push(c);
+    defaultCatsByKey.set(key, list);
+  }
+  for (const list of defaultCatsByKey.values()) {
+    if (list.length <= 1) continue;
+    list.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const keeper = list[0];
+    for (let i = 1; i < list.length; i++) {
+      catRemap.set(list[i].id, keeper.id);
+      addTombstone(vault, userId, 'category', list[i].id, now);
+    }
+  }
+  if (catRemap.size > 0) {
+    vault.categories = vault.categories.filter((c) => !catRemap.has(c.id));
+    for (const tx of vault.transactions) {
+      if (tx.userId === userId && tx.categoryId && catRemap.has(tx.categoryId)) {
+        tx.categoryId = catRemap.get(tx.categoryId)!;
+      }
+    }
+    for (const b of vault.budgets) {
+      if (b.userId === userId && b.categoryId && catRemap.has(b.categoryId)) {
+        b.categoryId = catRemap.get(b.categoryId)!;
+      }
+    }
+    for (const r of vault.recurringExpenses) {
+      if (r.userId === userId && r.categoryId && catRemap.has(r.categoryId)) {
+        r.categoryId = catRemap.get(r.categoryId)!;
+      }
+    }
+    for (const rule of vault.userCategoryRules) {
+      if (rule.userId === userId && catRemap.has(rule.categoryId)) {
+        rule.categoryId = catRemap.get(rule.categoryId)!;
+      }
+    }
+  }
+
+  // 2. Dedupe default wallets by name keeping lexicographically smallest id
+  const walRemap = new Map<string, string>();
+  const defaultWalsByName = new Map<string, Wallet[]>();
+  for (const w of vault.wallets) {
+    if (w.userId !== userId || !w.isDefault) continue;
+    const list = defaultWalsByName.get(w.name) || [];
+    list.push(w);
+    defaultWalsByName.set(w.name, list);
+  }
+  for (const list of defaultWalsByName.values()) {
+    if (list.length <= 1) continue;
+    list.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const keeper = list[0];
+    for (let i = 1; i < list.length; i++) {
+      walRemap.set(list[i].id, keeper.id);
+      addTombstone(vault, userId, 'wallet', list[i].id, now);
+    }
+  }
+  if (walRemap.size > 0) {
+    vault.wallets = vault.wallets.filter((w) => !walRemap.has(w.id));
+    for (const tx of vault.transactions) {
+      if (tx.userId !== userId) continue;
+      if (walRemap.has(tx.walletId)) tx.walletId = walRemap.get(tx.walletId)!;
+      if (tx.toWalletId && walRemap.has(tx.toWalletId)) tx.toWalletId = walRemap.get(tx.toWalletId)!;
+    }
+    for (const r of vault.recurringExpenses) {
+      if (r.userId === userId && walRemap.has(r.walletId)) {
+        r.walletId = walRemap.get(r.walletId)!;
+      }
+    }
+  }
+
+  // 3. Dedupe rules by (keyword, type) keeping smallest id with max hitCount
+  const ruleGroups = new Map<string, UserCategoryRule[]>();
+  for (const r of vault.userCategoryRules) {
+    if (r.userId !== userId) continue;
+    const key = `${r.type}:${r.keyword}`;
+    const list = ruleGroups.get(key) || [];
+    list.push(r);
+    ruleGroups.set(key, list);
+  }
+  const droppedRules = new Set<string>();
+  for (const list of ruleGroups.values()) {
+    if (list.length <= 1) continue;
+    list.sort((a, b) => (a.id < b.id ? -1 : 1));
+    const keeper = list[0];
+    keeper.hitCount = Math.max(...list.map((x) => x.hitCount));
+    for (let i = 1; i < list.length; i++) {
+      droppedRules.add(list[i].id);
+      addTombstone(vault, userId, 'rule', list[i].id, now);
+    }
+  }
+  if (droppedRules.size > 0) {
+    vault.userCategoryRules = vault.userCategoryRules.filter((r) => !droppedRules.has(r.id));
+  }
+
+  // 4. Dedupe budgets by (month, categoryId) keeping newest
+  const budgetGroups = new Map<string, Budget[]>();
+  for (const b of vault.budgets) {
+    if (b.userId !== userId) continue;
+    const key = `${b.month}:${b.categoryId || '__OVERALL__'}`;
+    const list = budgetGroups.get(key) || [];
+    list.push(b);
+    budgetGroups.set(key, list);
+  }
+  const droppedBudgets = new Set<string>();
+  for (const list of budgetGroups.values()) {
+    if (list.length <= 1) continue;
+    list.sort((a, b) => (a.updatedAt > b.updatedAt ? -1 : 1));
+    for (let i = 1; i < list.length; i++) {
+      droppedBudgets.add(list[i].id);
+      addTombstone(vault, userId, 'budget', list[i].id, now);
+    }
+  }
+  if (droppedBudgets.size > 0) {
+    vault.budgets = vault.budgets.filter((b) => !droppedBudgets.has(b.id));
+  }
+}
+
+export async function localApplySyncRecords(records: SyncRecord[]): Promise<number> {
+  if (records.length === 0) return 0;
+  const vault = await readVault();
+  const user = requireCurrentUser(vault);
+  const now = new Date().toISOString();
+  let changed = 0;
+
+  const getCollection = (entity: SyncEntityType): Array<{ id: string; userId: string; createdAt?: string; updatedAt?: string }> => {
+    switch (entity) {
+      case 'category':
+        return vault.categories as Array<{ id: string; userId: string; createdAt?: string; updatedAt?: string }>;
+      case 'wallet':
+        return vault.wallets as Array<{ id: string; userId: string; createdAt?: string; updatedAt?: string }>;
+      case 'transaction':
+        return vault.transactions;
+      case 'budget':
+        return vault.budgets;
+      case 'outing':
+        return vault.outings;
+      case 'recurring':
+        return vault.recurringExpenses;
+      case 'rule':
+        return vault.userCategoryRules;
+    }
+  };
+
+  for (const rec of records) {
+    if (!rec || !rec.entity || !rec.id || !rec.updatedAt) continue;
+    const collection = getCollection(rec.entity);
+    const localIdx = collection.findIndex((item) => item.id === rec.id && item.userId === user.id);
+    const localItem = localIdx >= 0 ? collection[localIdx] : null;
+    const localUpdatedAt = localItem ? localItem.updatedAt || localItem.createdAt || '' : '';
+    const tomb = vault.deletedRecords.find(
+      (d) => d.userId === user.id && d.entity === rec.entity && d.id === rec.id
+    );
+
+    if (rec.deleted) {
+      if (localItem && rec.updatedAt >= localUpdatedAt) {
+        collection.splice(localIdx, 1);
+        addTombstone(vault, user.id, rec.entity, rec.id, rec.updatedAt);
+        changed += 1;
+      } else if (!localItem && (!tomb || rec.updatedAt > tomb.deletedAt)) {
+        addTombstone(vault, user.id, rec.entity, rec.id, rec.updatedAt);
+      }
+      continue;
+    }
+
+    if (!rec.data) continue;
+    if (tomb && tomb.deletedAt >= rec.updatedAt) {
+      continue; // deletion is newer or equal
+    }
+
+    if (!localItem) {
+      if (tomb) {
+        vault.deletedRecords = vault.deletedRecords.filter(
+          (d) => !(d.userId === user.id && d.entity === rec.entity && d.id === rec.id)
+        );
+      }
+      collection.push({
+        ...(rec.data as Record<string, unknown>),
+        id: rec.id,
+        userId: user.id,
+        updatedAt: rec.updatedAt,
+      } as { id: string; userId: string; createdAt?: string; updatedAt?: string });
+      changed += 1;
+    } else if (rec.updatedAt > localUpdatedAt) {
+      collection[localIdx] = {
+        ...(rec.data as Record<string, unknown>),
+        id: rec.id,
+        userId: user.id,
+        updatedAt: rec.updatedAt,
+      } as { id: string; userId: string; createdAt?: string; updatedAt?: string };
+      changed += 1;
+    }
+  }
+
+  dedupeUserEntities(vault, user.id, now);
+  await writeVault(vault);
+  return changed;
 }
