@@ -1,39 +1,93 @@
 {
-  "version": "1.0.0",
-  "date": "2026-11-28",
+  "version": "1.10.0",
+  "date": "2026-12-02",
   "platforms": {
     "android": {
       "id": "android",
       "label": "Android",
       "extension": ".apk",
-      "fileName": "Masrofat-Android.apk",
-      "url": "/downloads/Masrofat-Android.apk",
-      "sizeBytes": 3500453,
-      "sizeFormatted": "3.34 MB",
-      "sha256": "fd1658466a97d68ee77e59d1607ccd3c779ea2b261ce141a8caeab740db8b537",
-      "available": true
+      "fileName": "Masrofat-AI-Android.apk",
+      "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Android.apk",
+      "sizeBytes": 1131752712,
+      "sizeFormatted": "1079.32 MB",
+      "sha256": "5213bf591978a583ebc478140232ba50e0c61cf4c6f0203c02ee729536384090",
+      "available": true,
+      "variants": {
+        "ai": {
+          "fileName": "Masrofat-AI-Android.apk",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Android.apk",
+          "sizeBytes": 1131752712,
+          "sizeFormatted": "1079.32 MB",
+          "sha256": "5213bf591978a583ebc478140232ba50e0c61cf4c6f0203c02ee729536384090",
+          "available": true
+        },
+        "lite": {
+          "fileName": "Masrofat-Lite-Android.apk",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-Lite-Android.apk",
+          "sizeBytes": 3595350,
+          "sizeFormatted": "3.43 MB",
+          "sha256": "98d60ebb3daf7a4c9f178e37331bd6b8d81ad94c4fc4ec6924f25310e1dc5447",
+          "available": true
+        }
+      }
     },
     "windows": {
       "id": "windows",
       "label": "Windows",
       "extension": ".exe",
-      "fileName": "Masrofat-Windows-Portable.exe",
-      "url": "/downloads/Masrofat-Windows-Portable.exe",
-      "sizeBytes": 110645750,
-      "sizeFormatted": "105.52 MB",
-      "sha256": "d354b39bd0e6d2201f13ea76095a87e4345227fdc6d379b323ed574b8709c8ed",
-      "available": true
+      "fileName": "Masrofat-AI-Windows-Setup.exe",
+      "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Windows-Setup.exe",
+      "sizeBytes": 1219181052,
+      "sizeFormatted": "1162.70 MB",
+      "sha256": "0960d25940c5c2946e6bff93643c36668000bd9aae69152f9d11bf123ce52d26",
+      "available": true,
+      "variants": {
+        "ai": {
+          "fileName": "Masrofat-AI-Windows-Setup.exe",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Windows-Setup.exe",
+          "sizeBytes": 1219181052,
+          "sizeFormatted": "1162.70 MB",
+          "sha256": "0960d25940c5c2946e6bff93643c36668000bd9aae69152f9d11bf123ce52d26",
+          "available": true
+        },
+        "lite": {
+          "fileName": "Masrofat-Lite-Windows-Portable.exe",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-Lite-Windows-Portable.exe",
+          "sizeBytes": 110788034,
+          "sizeFormatted": "105.66 MB",
+          "sha256": "85f7fa89ebbc5a3ff89ee5ed9723fd81e054d21750ce81a9b81446154466c120",
+          "available": true
+        }
+      }
     },
     "linux": {
       "id": "linux",
       "label": "Linux",
       "extension": ".AppImage",
-      "fileName": "Masrofat-Linux.AppImage",
-      "url": "/downloads/Masrofat-Linux.AppImage",
-      "sizeBytes": 126139388,
-      "sizeFormatted": "120.30 MB",
-      "sha256": "d585810f77187f5507e92b8da2b6ee0e32ee002de6c80fc90b108b235b9aef72",
-      "available": true
+      "fileName": "Masrofat-AI-Linux.AppImage",
+      "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Linux.AppImage",
+      "sizeBytes": 1223884222,
+      "sizeFormatted": "1167.19 MB",
+      "sha256": "27d28ad3cfd6734ad6f8dd8b00fcb87ae275be9bf5a232a096fca8328e89374e",
+      "available": true,
+      "variants": {
+        "ai": {
+          "fileName": "Masrofat-AI-Linux.AppImage",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Linux.AppImage",
+          "sizeBytes": 1223884222,
+          "sizeFormatted": "1167.19 MB",
+          "sha256": "27d28ad3cfd6734ad6f8dd8b00fcb87ae275be9bf5a232a096fca8328e89374e",
+          "available": true
+        },
+        "lite": {
+          "fileName": "Masrofat-Lite-Linux.AppImage",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-Lite-Linux.AppImage",
+          "sizeBytes": 126311587,
+          "sizeFormatted": "120.46 MB",
+          "sha256": "1c5fb81a305081e5b54a712e16fd68e728224f826fc200a13e4739450cf734fe",
+          "available": true
+        }
+      }
     }
   }
 }
