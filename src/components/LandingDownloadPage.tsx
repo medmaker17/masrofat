@@ -296,7 +296,12 @@ export function LandingDownloadPage() {
               let dest = '/app/';
               try {
                 const savedDest = sessionStorage.getItem('masrofat_oauth_return');
-                if (savedDest && savedDest.startsWith('/')) {
+                if (
+                  savedDest &&
+                  (savedDest === '/app/' ||
+                    savedDest === '/app/link/' ||
+                    (savedDest.startsWith('/') && !savedDest.startsWith('//')))
+                ) {
                   dest = savedDest;
                 }
                 sessionStorage.removeItem('masrofat_oauth_return');
