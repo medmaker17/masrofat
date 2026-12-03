@@ -1,10 +1,12 @@
 export type CategoryType = 'expense' | 'income';
 export type WalletType = 'cash' | 'ccp' | 'bank' | 'card' | 'other';
+export type SupportedCurrency = 'DZD' | 'EUR' | 'USD';
 export type TransactionType = 'expense' | 'income' | 'transfer';
 export type TransactionSource = 'manual' | 'ai' | 'recurring' | 'import';
 export type OutingStatus = 'active' | 'completed';
 export type RecurringFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
-export type SyncEntity = 'transaction' | 'category' | 'wallet' | 'budget' | 'outing' | 'recurring';
+export type DebtDirection = 'owed_to_me' | 'owed_by_me';
+export type SyncEntity = 'transaction' | 'category' | 'wallet' | 'budget' | 'outing' | 'recurring' | 'debt' | 'goal';
 export type SyncAction = 'create' | 'update' | 'delete';
 
 export interface User {
@@ -76,6 +78,12 @@ export interface Budget {
   updatedAt: string;
 }
 
+export interface SplitParticipant {
+  id: string;
+  name: string;
+  paid: number;
+}
+
 export interface Outing {
   id: string;
   userId: string;
@@ -85,8 +93,37 @@ export interface Outing {
   includeInMonthlyBudget: boolean;
   status: OutingStatus;
   notes: string | null;
+  splitParticipants?: SplitParticipant[];
   spent?: number;
   remaining?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DebtItem {
+  id: string;
+  userId: string;
+  personName: string;
+  direction: DebtDirection;
+  totalAmount: number;
+  paidAmount: number;
+  dueDate: string | null;
+  walletId: string | null;
+  notes: string | null;
+  status: 'open' | 'settled';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavingsGoal {
+  id: string;
+  userId: string;
+  name: string;
+  targetAmount: number;
+  savedAmount: number;
+  targetDate: string | null;
+  walletId: string | null;
+  color: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -163,4 +200,6 @@ export interface BootstrapData {
   outings: Outing[];
   recurringExpenses: RecurringExpense[];
   userCategoryRules: UserCategoryRule[];
+  debts?: DebtItem[];
+  savingsGoals?: SavingsGoal[];
 }

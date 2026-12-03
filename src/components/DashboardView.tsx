@@ -7,10 +7,17 @@ import {
   CheckCircle2,
   Info,
   Lightbulb,
+  Printer,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
+import { computeMonthlyForecast } from '@/lib/ai/forecast';
 import { generateArabicInsights, type AIInsight } from '@/lib/ai/insights-engine';
+import { getReminderPrefs } from '@/lib/notifications/reminders';
+import { openPrintableMonthlyReport } from '@/lib/reports/pdf-report';
 import type { Budget, Category, Outing, Transaction, Wallet } from '@/types';
 import {
+  convertToDZD,
   filterTransactionsByPeriod,
   formatDateShort,
   formatDZD,
@@ -29,6 +36,7 @@ interface DashboardViewProps {
   periodRange: PeriodRange;
   onNavigateLedger: () => void;
   onNavigateBudgets: () => void;
+  userName?: string;
 }
 
 export function DashboardView({
@@ -40,6 +48,7 @@ export function DashboardView({
   periodRange,
   onNavigateLedger,
   onNavigateBudgets,
+  userName = 'مستخدم مصروفات',
 }: DashboardViewProps) {
   const [chartMode, setChartMode] = useState<'months' | 'categories'>('months');
 
@@ -62,7 +71,11 @@ export function DashboardView({
   );
 
   const totalBalance = useMemo(
-    () => wallets.reduce((sum, w) => sum + getWalletDisplayBalance(w), 0),
+    () =>
+      wallets.reduce(
+        (sum, w) => sum + convertToDZD(getWalletDisplayBalance(w), w.currency),
+        0
+      ),
     [wallets]
   );
 
@@ -172,6 +185,58 @@ export function DashboardView({
     [periodTransactions]
   );
 
+  const forecast = useMemo(
+    () =>
+      computeMonthlyForecast({
+        transactions,
+        budgets,
+        outings,
+        totalBalanceDzd: totalBalance,
+        monthISO: periodRange.month,
+        todayISO: getTodayISO(),
+      }),
+    [transactions, budgets, outings, totalBalance, periodRange.month]
+  );
+
+  const budgetAlerts = useMemo(() => {
+    if (!getReminderPrefs().budgetAlertsEnabled) return [];
+    return monthBudgets
+      .map((b) => {
+        const spent = b.spent ?? 0;
+        const pct = b.amount > 0 ? Math.round((spent / b.amount) * 100) : 0;
+        const label = b.categoryId
+          ? categoryMap.get(b.categoryId)?.name || 'تصنيف'
+          : 'الميزانية الشهرية العامة';
+        return { id: b.id, label, pct, spent, limit: b.amount };
+      })
+      .filter((a) => a.pct >= 80);
+  }, [monthBudgets, categoryMap]);
+
+  function handleExportPdf() {
+    openPrintableMonthlyReport({
+      periodLabel: periodRange.label,
+      monthLabel: getMonthLabel(periodRange.month),
+      userName,
+      totalBalanceDzd: totalBalance,
+      totalIncome,
+      totalExpense,
+      topCategories: topCategories.map((c) => ({ name: c.name, amount: c.amount })),
+      budgets: monthBudgets.map((b) => ({
+        label: b.categoryId ? categoryMap.get(b.categoryId)?.name || 'تصنيف' : 'الميزانية العامة',
+        limit: b.amount,
+        spent: b.spent ?? 0,
+      })),
+      transactions: periodTransactions.map((tx) => ({
+        date: tx.date,
+        type: tx.type,
+        description: tx.description,
+        category: tx.categoryId ? categoryMap.get(tx.categoryId)?.name || 'أخرى' : 'أخرى',
+        wallet: walletMap.get(tx.walletId)?.name || 'الكاش',
+        amount: tx.amount,
+      })),
+    });
+  }
+
   function renderInsightIcon(severity: AIInsight['severity']) {
     if (severity === 'warning') {
       return <AlertTriangle size={16} strokeWidth={1.5} className="text-[var(--warning)] shrink-0" />;
@@ -184,6 +249,25 @@ export function DashboardView({
 
   return (
     <div className="space-y-6">
+      {budgetAlerts.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-[var(--warning-soft)] border border-[var(--warning)]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-[var(--warning)]">
+            <AlertTriangle size={16} strokeWidth={1.5} className="shrink-0" />
+            <span>
+              تنبيه الميزانية:{' '}
+              {budgetAlerts.map((a) => `${a.label} (${a.pct}%)`).join(' · ')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onNavigateBudgets}
+            className="text-[var(--text-primary)] font-medium hover:underline"
+          >
+            مراجعة الميزانيات
+          </button>
+        </div>
+      )}
+
       {/* Stat Cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="ملخص الأرصدة">
         <div className="ledger-card rounded-xl p-5">
@@ -219,6 +303,79 @@ export function DashboardView({
           </div>
           <div className="mt-2 text-xs text-[var(--text-muted)] font-mono-num">
             {getTodayISO()}
+          </div>
+        </div>
+      </section>
+
+      {/* Monthly Forecast & Pace Comparison + PDF Report */}
+      <section className="ledger-card rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-medium text-[var(--text-primary)]">
+              التوقّع الشهري ومقارنة وتيرة الإنفاق
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              مقارنة صرفك حتى اليوم ({forecast.dayOfMonth}) مع نفس الفترة من الشهر الماضي
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            className="ledger-btn-secondary h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5"
+          >
+            <Printer size={15} strokeWidth={1.5} />
+            <span>تصدير تقرير PDF</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-1">
+            <div className="text-[var(--text-muted)]">مقارنة الشهر الماضي</div>
+            <div className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+              {forecast.paceDeltaPercent === null ? (
+                <span>لا توجد بيانات للمقارنة</span>
+              ) : forecast.paceDeltaPercent <= 0 ? (
+                <>
+                  <TrendingDown size={15} strokeWidth={1.5} className="text-[var(--accent)]" />
+                  <span className="text-[var(--accent)]">
+                    أقل بـ {Math.abs(forecast.paceDeltaPercent)}%
+                  </span>
+                </>
+              ) : (
+                <>
+                  <TrendingUp size={15} strokeWidth={1.5} className="text-[var(--negative)]" />
+                  <span className="text-[var(--negative)]">
+                    أعلى بـ {forecast.paceDeltaPercent}%
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-1">
+            <div className="text-[var(--text-muted)]">متوسط الصرف اليومي</div>
+            <div className="text-sm font-mono-num font-medium text-[var(--text-primary)]">
+              {formatDZD(forecast.dailyBurnRate)}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-1">
+            <div className="text-[var(--text-muted)]">المصروف المتوقع نهاية الشهر</div>
+            <div className="text-sm font-mono-num font-medium text-[var(--negative)]">
+              {formatDZD(forecast.projectedMonthExpense)}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-1">
+            <div className="text-[var(--text-muted)]">الرصيد المتوقع نهاية الشهر</div>
+            <div
+              className={`text-sm font-mono-num font-medium ${
+                forecast.projectedEndBalance < 0 ? 'text-[var(--negative)]' : 'text-[var(--accent)]'
+              }`}
+            >
+              {formatDZD(forecast.projectedEndBalance)}
+            </div>
           </div>
         </div>
       </section>

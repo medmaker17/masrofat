@@ -23,6 +23,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { APP_VERSION } from '@/lib/variant';
+import { parseDarijaTransaction } from '@/lib/ai/darija-engine';
 import { isCloudOrigin } from '@/lib/cloud-sync/config';
 import { handleIdentityCallback } from '@/lib/cloud-sync/identity';
 
@@ -265,6 +266,13 @@ export function LandingDownloadPage() {
   const [releases, setReleases] = useState<ReleasesMeta>(FALLBACK_RELEASES);
   const [copiedId, setCopiedId] = useState<PlatformId | null>(null);
   const [githubRepo, setGithubRepo] = useState<string>(DEFAULT_GITHUB_REPO);
+  const [demoInput, setDemoInput] = useState('250 دج قهوة و 1500 دج بنزين و 45000 دج راتب');
+
+  const demoParsed = useMemo(() => {
+    const clean = demoInput.trim();
+    if (!clean) return [];
+    return parseDarijaTransaction(clean).items;
+  }, [demoInput]);
 
   useEffect(() => {
     const attr = document.documentElement.getAttribute('data-theme');
@@ -683,6 +691,100 @@ export function LandingDownloadPage() {
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Live Interactive Darija Demo */}
+        <section
+          id="live-demo"
+          className="border-t border-[var(--hairline)] bg-[var(--bg-page)] py-12 lg:py-16"
+        >
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-5">
+            <div className="space-y-1.5 text-center">
+              <h2 className="text-2xl sm:text-3xl font-medium text-[var(--text-primary)]">
+                جرّب المحلل الذكي بالدارجة مباشرة
+              </h2>
+              <p className="text-sm text-[var(--text-secondary)]">
+                اكتب أي مصروف أو دخل بطريقتك اليومية وشاهد كيف يفهمه مصروفات فوراً دون اتصال
+              </p>
+            </div>
+
+            <div className="ledger-card rounded-2xl p-5 sm:p-6 space-y-4">
+              <input
+                type="text"
+                value={demoInput}
+                onChange={(e) => setDemoInput(e.target.value)}
+                aria-label="جرّب جملة بالدارجة"
+                placeholder="مثال: 300 دج خبز وحليب و 2000 دج انترنت"
+                className="ledger-input w-full h-11 px-4 rounded-xl text-sm sm:text-base"
+              />
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-[var(--text-muted)]">أمثلة سريعة:</span>
+                {[
+                  ['قهوة وبنزين', '250 دج قهوة و 1500 دج بنزين'],
+                  ['قضيان الدار وفاتورة النت', '3200 دج قضيان الدار و 2000 دج فاتورة النت'],
+                  ['راتب ومصاريف', 'دخلتلي 65000 دج راتب و 800 دج غداء'],
+                ].map(([label, text]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => setDemoInput(text)}
+                    className="ledger-btn-secondary h-7 px-3 rounded-lg text-xs"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {demoParsed.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {demoParsed.map((item, idx) => (
+                    <div
+                      key={`${item.description}-${idx}`}
+                      className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span
+                          className={`px-2 py-0.5 rounded-md ${
+                            item.type === 'income'
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : item.type === 'transfer'
+                                ? 'bg-[var(--bg-raised)] text-[var(--text-secondary)]'
+                                : 'bg-[var(--negative-soft)] text-[var(--negative)]'
+                          }`}
+                        >
+                          {item.type === 'income' ? 'دخل' : item.type === 'transfer' ? 'تحويل' : 'مصروف'}
+                        </span>
+                        <bdi dir="ltr" className="font-mono-num font-semibold text-[var(--text-primary)]">
+                          {item.amount !== null ? `${item.amount.toLocaleString('en-US')} دج` : '—'}
+                        </bdi>
+                      </div>
+                      <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                        {item.description}
+                      </div>
+                      <div className="text-xs text-[var(--text-muted)]">
+                        التصنيف: {item.categoryName || 'أخرى'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center text-xs text-[var(--text-muted)] py-3">
+                  اكتب مبلغاً ووصفاً مثل «500 دج قهوة» لعرض التحليل الفوري
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-center">
+                <Link
+                  href="/app"
+                  className="ledger-btn-primary h-10 px-5 rounded-xl text-sm font-medium inline-flex items-center gap-2"
+                >
+                  <span>افتح التطبيق واحفظ مصاريفك</span>
+                  <ArrowLeft size={16} strokeWidth={1.5} />
+                </Link>
               </div>
             </div>
           </div>

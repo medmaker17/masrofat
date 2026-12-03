@@ -4,6 +4,8 @@ import React from 'react';
 import {
   Calendar,
   CloudOff,
+  Eye,
+  EyeOff,
   Lock,
   Moon,
   Plus,
@@ -31,6 +33,10 @@ interface TopBarProps {
   onQuickAdd: () => void;
   canLockNow?: boolean;
   onLockNow?: () => void;
+  unitMode?: 'dzd' | 'centime';
+  onToggleUnitMode?: () => void;
+  privacyHidden?: boolean;
+  onTogglePrivacy?: () => void;
 }
 
 const PERIOD_OPTIONS: Array<{ value: PeriodKey; label: string }> = [
@@ -59,6 +65,10 @@ export function TopBar({
   onQuickAdd,
   canLockNow,
   onLockNow,
+  unitMode = 'dzd',
+  onToggleUnitMode,
+  privacyHidden = false,
+  onTogglePrivacy,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 safe-top bg-[var(--bg-page)]/95 backdrop-blur-sm border-b border-[var(--hairline)] px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3">
@@ -139,6 +149,33 @@ export function TopBar({
               />
             </button>
           </div>
+
+          {onToggleUnitMode && (
+            <button
+              type="button"
+              onClick={onToggleUnitMode}
+              className="ledger-btn-secondary h-9 px-2.5 rounded-lg text-xs font-medium shrink-0"
+              title="تبديل العرض بين الدينار والسنتيم"
+            >
+              {unitMode === 'centime' ? 'سنتيم' : 'دج'}
+            </button>
+          )}
+
+          {onTogglePrivacy && (
+            <button
+              type="button"
+              onClick={onTogglePrivacy}
+              className="ledger-btn-secondary w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+              aria-label={privacyHidden ? 'إظهار الأرقام' : 'إخفاء الأرقام'}
+              title={privacyHidden ? 'إظهار الأرقام (Alt+H)' : 'إخفاء الأرقام (Alt+H)'}
+            >
+              {privacyHidden ? (
+                <EyeOff size={17} strokeWidth={1.5} className="text-[var(--warning)]" />
+              ) : (
+                <Eye size={17} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
+              )}
+            </button>
+          )}
 
           {canLockNow && onLockNow && (
             <button

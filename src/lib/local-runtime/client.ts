@@ -31,21 +31,30 @@ import type {
   AIParseResult,
   BootstrapData,
   CategoryType,
+  DebtDirection,
+  DebtItem,
   OutingStatus,
   RecurringFrequency,
+  SavingsGoal,
+  SplitParticipant,
   Transaction,
   TransactionType,
   User,
   WalletType,
 } from '../../types';
 import {
+  localContributeSavingsGoal,
   localCreateCategory,
+  localCreateDebt,
   localCreateOuting,
   localCreateRecurring,
+  localCreateSavingsGoal,
   localCreateWallet,
   localDeleteCategory,
+  localDeleteDebt,
   localDeleteOuting,
   localDeleteRecurring,
+  localDeleteSavingsGoal,
   localDeleteTransaction,
   localDeleteWallet,
   localGenerateInsights,
@@ -59,6 +68,7 @@ import {
   localLogout,
   localParseDarija,
   localProcessDueRecurring,
+  localRecordDebtPayment,
   localRegister,
   localSaveBudget,
   localSaveTransactions,
@@ -403,6 +413,7 @@ export async function updateOuting(
     includeInMonthlyBudget: boolean;
     status: OutingStatus;
     notes: string | null;
+    splitParticipants: SplitParticipant[];
   }>
 ): Promise<{ offlineQueued: boolean }> {
   if (isStandaloneMode()) {
@@ -553,6 +564,7 @@ export async function createWallet(payload: {
   name: string;
   type: WalletType;
   initialBalance: number;
+  currency?: string;
 }): Promise<{ offlineQueued: boolean }> {
   if (isStandaloneMode()) {
     await localCreateWallet(payload);
@@ -572,6 +584,52 @@ export async function createWallet(payload: {
     payload,
   });
   return { offlineQueued: true };
+}
+
+export async function createDebt(payload: {
+  personName: string;
+  direction: DebtDirection;
+  totalAmount: number;
+  dueDate?: string | null;
+  walletId?: string | null;
+  notes?: string | null;
+}): Promise<DebtItem> {
+  return localCreateDebt(payload);
+}
+
+export async function recordDebtPayment(
+  id: string,
+  amount: number,
+  walletId?: string | null
+): Promise<DebtItem> {
+  return localRecordDebtPayment(id, amount, walletId);
+}
+
+export async function deleteDebt(id: string): Promise<void> {
+  return localDeleteDebt(id);
+}
+
+export async function createSavingsGoal(payload: {
+  name: string;
+  targetAmount: number;
+  savedAmount?: number;
+  targetDate?: string | null;
+  walletId?: string | null;
+  color?: string;
+}): Promise<SavingsGoal> {
+  return localCreateSavingsGoal(payload);
+}
+
+export async function contributeSavingsGoal(
+  id: string,
+  deltaAmount: number,
+  walletId?: string | null
+): Promise<SavingsGoal> {
+  return localContributeSavingsGoal(id, deltaAmount, walletId);
+}
+
+export async function deleteSavingsGoal(id: string): Promise<void> {
+  return localDeleteSavingsGoal(id);
 }
 
 export async function deleteWallet(id: string): Promise<{ offlineQueued: boolean }> {

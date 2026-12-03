@@ -1,8 +1,10 @@
 import type {
   Budget,
   Category,
+  DebtItem,
   Outing,
   RecurringExpense,
+  SavingsGoal,
   Transaction,
   TransactionSource,
   TransactionType,
@@ -15,6 +17,8 @@ export const UTF8_BOM = '\uFEFF';
 export interface BackupSnapshot extends OfflineSnapshot {
   version?: string;
   exportedAt?: string;
+  debts?: DebtItem[];
+  savingsGoals?: SavingsGoal[];
 }
 
 export interface ImportTransactionRow {
@@ -127,6 +131,8 @@ export function exportToJson(snapshot: BackupSnapshot): string {
     budgets: snapshot.budgets ?? [],
     outings: snapshot.outings ?? [],
     recurringExpenses: snapshot.recurringExpenses ?? [],
+    ...(Array.isArray(snapshot.debts) ? { debts: snapshot.debts } : {}),
+    ...(Array.isArray(snapshot.savingsGoals) ? { savingsGoals: snapshot.savingsGoals } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -379,9 +385,11 @@ function validateJsonImport(rawText: string): ImportValidationResult {
     categories: rawCategories as Partial<Category>[],
     wallets: rawWallets as Partial<Wallet>[],
     transactions: validTransactions,
-    budgets: rawBudgets as Partial<Budget>[],
-    outings: rawOutings as Partial<Outing>[],
-    recurringExpenses: rawRecurring as Partial<RecurringExpense>[],
+    budgets: Array.isArray(rawBudgets) ? (rawBudgets as Partial<Budget>[]) : [],
+    outings: Array.isArray(rawOutings) ? (rawOutings as Partial<Outing>[]) : [],
+    recurringExpenses: Array.isArray(rawRecurring)
+      ? (rawRecurring as Partial<RecurringExpense>[])
+      : [],
   };
 
   return {

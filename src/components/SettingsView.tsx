@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
+  Bell,
   CloudOff,
   Copy,
   Cpu,
@@ -78,11 +79,20 @@ import type {
   WalletType,
 } from '@/types';
 import {
+  convertToDZD,
+  formatCurrencyAmount,
   formatDZD,
+  getDisplayPrefs,
   getTodayISO,
   getWalletDisplayBalance,
+  updateDisplayPrefs,
   WALLET_TYPE_LABELS,
 } from './format';
+import {
+  getReminderPrefs,
+  requestNotificationPermissionIfNeeded,
+  saveReminderPrefs,
+} from '@/lib/notifications/reminders';
 
 interface SettingsViewProps {
   wallets: Wallet[];
@@ -96,6 +106,7 @@ interface SettingsViewProps {
     name: string;
     type: WalletType;
     initialBalance: number;
+    currency?: string;
   }) => Promise<void>;
   onDeleteWallet: (id: string) => Promise<void>;
   onTransferBetweenWallets: (payload: {
@@ -143,6 +154,9 @@ export function SettingsView({
   const [walletName, setWalletName] = useState('');
   const [walletType, setWalletType] = useState<WalletType>('cash');
   const [walletInitial, setWalletInitial] = useState('0');
+  const [walletCurrency, setWalletCurrency] = useState<'DZD' | 'EUR' | 'USD'>('DZD');
+  const [displayPrefs, setDisplayPrefsState] = useState(() => getDisplayPrefs());
+  const [reminderPrefs, setReminderPrefsState] = useState(() => getReminderPrefs());
 
   // Transfer form
   const [fromWalletId, setFromWalletId] = useState(wallets[0]?.id || '');
@@ -484,9 +498,11 @@ export function SettingsView({
       name: walletName.trim(),
       type: walletType,
       initialBalance: initNum,
+      currency: walletCurrency,
     });
     setWalletName('');
     setWalletInitial('0');
+    setWalletCurrency('DZD');
   }
 
   async function handleTransfer(e: React.FormEvent) {
@@ -684,48 +700,62 @@ export function SettingsView({
           </div>
 
           <div className="space-y-2.5">
-            {wallets.map((w) => (
-              <div
-                key={w.id}
-                className="p-3 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-[var(--text-primary)] truncate">
-                      <bdi>{w.name}</bdi>
-                    </span>
-                    <span className="text-[11px] px-2 py-0.5 rounded bg-[var(--bg-raised)] text-[var(--text-muted)]">
-                      {WALLET_TYPE_LABELS[w.type] || w.type}
-                    </span>
+            {wallets.map((w) => {
+              const bal = getWalletDisplayBalance(w);
+              const cur = (w.currency || 'DZD').toUpperCase();
+              return (
+                <div
+                  key={w.id}
+                  className="p-3 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                        <bdi>{w.name}</bdi>
+                      </span>
+                      <span className="text-[11px] px-2 py-0.5 rounded bg-[var(--bg-raised)] text-[var(--text-muted)]">
+                        {WALLET_TYPE_LABELS[w.type] || w.type}
+                      </span>
+                      {cur !== 'DZD' && (
+                        <span className="text-[11px] px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-mono-num">
+                          {cur}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs font-mono-num text-[var(--text-secondary)] mt-0.5">
+                      الرصيد الحالي: {formatCurrencyAmount(bal, cur)}
+                      {cur !== 'DZD' && (
+                        <span className="text-[var(--text-muted)]">
+                          {' '}≈ {formatDZD(convertToDZD(bal, cur))}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-xs font-mono-num text-[var(--text-secondary)] mt-0.5">
-                    الرصيد الحالي: {formatDZD(getWalletDisplayBalance(w))}
-                  </div>
-                </div>
 
-                {!w.isDefault && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteWallet(w.id)}
-                    className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--negative)]"
-                    aria-label="حذف المحفظة"
-                  >
-                    <Trash2 size={16} strokeWidth={1.5} />
-                  </button>
-                )}
-              </div>
-            ))}
+                  {!w.isDefault && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteWallet(w.id)}
+                      className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--negative)]"
+                      aria-label="حذف المحفظة"
+                    >
+                      <Trash2 size={16} strokeWidth={1.5} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <form onSubmit={handleAddWallet} className="pt-2 border-t border-[var(--hairline)] space-y-2.5">
             <div className="text-xs text-[var(--text-muted)]">إضافة محفظة جديدة</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <input
                 type="text"
                 required
                 value={walletName}
                 onChange={(e) => setWalletName(e.target.value)}
-                placeholder="مثال: CCP، بريدي موب، الادخار"
+                placeholder="مثال: CCP، يورو"
                 className="ledger-input h-9 px-2.5 rounded-lg text-sm"
               />
               <select
@@ -738,6 +768,15 @@ export function SettingsView({
                 <option value="bank">بنك</option>
                 <option value="card">بطاقة</option>
                 <option value="other">أخرى</option>
+              </select>
+              <select
+                value={walletCurrency}
+                onChange={(e) => setWalletCurrency(e.target.value as 'DZD' | 'EUR' | 'USD')}
+                className="ledger-input h-9 px-2 rounded-lg text-xs font-mono-num"
+              >
+                <option value="DZD">DZD (دج)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="USD">USD ($)</option>
               </select>
               <input
                 type="number"
@@ -757,6 +796,47 @@ export function SettingsView({
               <span>إضافة محفظة</span>
             </button>
           </form>
+
+          <div className="pt-3 border-t border-[var(--hairline)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                سعر 1 يورو EUR بالدينار (بنكي أو موازي)
+              </label>
+              <input
+                type="number"
+                min="1"
+                step="any"
+                dir="ltr"
+                value={displayPrefs.eurRateDzd}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (Number.isFinite(val) && val > 0) {
+                    setDisplayPrefsState(updateDisplayPrefs({ eurRateDzd: val }));
+                  }
+                }}
+                className="ledger-input w-full h-8 px-2.5 rounded-lg text-xs font-mono-num text-end"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                سعر 1 دولار USD بالدينار
+              </label>
+              <input
+                type="number"
+                min="1"
+                step="any"
+                dir="ltr"
+                value={displayPrefs.usdRateDzd}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (Number.isFinite(val) && val > 0) {
+                    setDisplayPrefsState(updateDisplayPrefs({ usdRateDzd: val }));
+                  }
+                }}
+                className="ledger-input w-full h-8 px-2.5 rounded-lg text-xs font-mono-num text-end"
+              />
+            </div>
+          </div>
         </div>
 
         {/* Wallet Transfer */}
@@ -1177,6 +1257,69 @@ export function SettingsView({
             )}
           </div>
         )}
+      </section>
+
+      {/* Smart Budget Alerts & Evening Reminder */}
+      <section className="ledger-card rounded-2xl p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <Bell size={18} strokeWidth={1.5} className="text-[var(--accent)]" />
+          <h2 className="text-base font-medium text-[var(--text-primary)]">
+            التنبيهات الذكية والتذكير المسائي
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+          <label className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] flex items-center gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={reminderPrefs.budgetAlertsEnabled}
+              onChange={(e) =>
+                setReminderPrefsState(
+                  saveReminderPrefs({ budgetAlertsEnabled: e.target.checked })
+                )
+              }
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+            <div>
+              <div className="font-medium text-[var(--text-primary)]">
+                تنبيهات تجاوز الميزانية (80% / 100%)
+              </div>
+              <div className="text-[var(--text-muted)]">
+                إظهار تنبيه تلقائي في لوحة التحكم عند اقتراب أي ميزانية من الحد الأقصى
+              </div>
+            </div>
+          </label>
+
+          <div className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] flex items-center justify-between gap-3">
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reminderPrefs.eveningReminderEnabled}
+                onChange={async (e) => {
+                  const enabled = e.target.checked;
+                  if (enabled) {
+                    await requestNotificationPermissionIfNeeded();
+                  }
+                  setReminderPrefsState(saveReminderPrefs({ eveningReminderEnabled: enabled }));
+                }}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+              <div>
+                <div className="font-medium text-[var(--text-primary)]">تذكير مسائي يومي</div>
+                <div className="text-[var(--text-muted)]">يذكّرك بتسجيل مصاريف اليوم</div>
+              </div>
+            </label>
+            <input
+              type="time"
+              dir="ltr"
+              value={reminderPrefs.eveningTime}
+              onChange={(e) =>
+                setReminderPrefsState(saveReminderPrefs({ eveningTime: e.target.value }))
+              }
+              className="ledger-input h-8 px-2 rounded-lg text-xs font-mono-num"
+            />
+          </div>
+        </div>
       </section>
 
       {/* Security & App Lock (PIN / Face ID) */}

@@ -14,13 +14,18 @@ import {
   localSetSyncConfig,
 } from '@/lib/local-runtime/vault';
 import {
+  contributeSavingsGoal,
   createCategory,
+  createDebt,
   createOuting,
   createRecurring,
+  createSavingsGoal,
   createWallet,
   deleteCategory,
+  deleteDebt,
   deleteOuting,
   deleteRecurring,
+  deleteSavingsGoal,
   deleteTransaction,
   deleteWallet,
   getBootstrapData,
@@ -29,6 +34,7 @@ import {
   isStandaloneMode,
   logoutUser,
   processDueRecurring,
+  recordDebtPayment,
   saveBudget,
   saveTransactions,
   syncPendingMutations,
@@ -40,9 +46,13 @@ import type {
   BootstrapData,
   Category,
   CategoryType,
+  DebtDirection,
+  DebtItem,
   Outing,
   RecurringExpense,
   RecurringFrequency,
+  SavingsGoal,
+  SplitParticipant,
   Transaction,
   TransactionType,
   User,
@@ -55,7 +65,18 @@ import { AppLockGate } from '@/components/AppLockGate';
 import { AuthScreen } from '@/components/AuthScreen';
 import { BudgetsView } from '@/components/BudgetsView';
 import { DashboardView } from '@/components/DashboardView';
-import { computePeriodRange, getCurrentMonthISO, type PeriodKey } from '@/components/format';
+import { DebtsGoalsView } from '@/components/DebtsGoalsView';
+import {
+  computePeriodRange,
+  getCurrentMonthISO,
+  getDisplayPrefs,
+  getTodayISO,
+  subscribeDisplayPrefs,
+  updateDisplayPrefs,
+  type DisplayPrefs,
+  type PeriodKey,
+} from '@/components/format';
+import { checkEveningExpenseReminder } from '@/lib/notifications/reminders';
 import { LedgerView } from '@/components/LedgerView';
 import { DesktopSidebar, MobileBottomNav, NAV_ITEMS, type NavTab } from '@/components/Navigation';
 import { OutingsView } from '@/components/OutingsView';
@@ -75,6 +96,10 @@ export function MasrofatApp() {
   const [outings, setOutings] = useState<Outing[]>([]);
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>([]);
   const [userRules, setUserRules] = useState<UserCategoryRule[]>([]);
+  const [debts, setDebts] = useState<DebtItem[]>([]);
+  const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
+  const [displayPrefs, setDisplayPrefs] = useState<DisplayPrefs>(() => getDisplayPrefs());
+  const [eveningReminderBanner, setEveningReminderBanner] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [period, setPeriod] = useState<PeriodKey>('this_month');
@@ -121,6 +146,15 @@ export function MasrofatApp() {
       setOutings(data.outings);
       setRecurringExpenses(data.recurringExpenses);
       setUserRules(data.userCategoryRules || []);
+      setDebts(data.debts || []);
+      setSavingsGoals(data.savingsGoals || []);
+      const todayISO = getTodayISO();
+      const hasExpenseToday = data.transactions.some(
+        (tx) => tx.type === 'expense' && tx.date === todayISO
+      );
+      if (checkEveningExpenseReminder(hasExpenseToday)) {
+        setEveningReminderBanner(true);
+      }
     } finally {
       setAuthChecked(true);
     }
@@ -167,6 +201,17 @@ export function MasrofatApp() {
 
   useEffect(() => {
     setAiEnabled(resolveRuntimeAiEnabled());
+    const unsubPrefs = subscribeDisplayPrefs(() => {
+      setDisplayPrefs(getDisplayPrefs());
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault();
+        const current = getDisplayPrefs();
+        updateDisplayPrefs({ privacyHidden: !current.privacyHidden });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
     const currentTheme = document.documentElement.getAttribute('data-theme');
     if (currentTheme === 'dark' || currentTheme === 'light') {
       setTheme(currentTheme);
@@ -272,6 +317,8 @@ export function MasrofatApp() {
       clearInterval(syncInterval);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('keydown', onKeyDown);
+      unsubPrefs();
       unregister();
     };
   }, [handleSyncNow, loadBootstrap, refreshPendingCount]);
@@ -401,6 +448,7 @@ export function MasrofatApp() {
       includeInMonthlyBudget: boolean;
       status: 'active' | 'completed';
       notes: string | null;
+      splitParticipants: SplitParticipant[];
     }>
   ) {
     const res = await updateOuting(id, payload);
@@ -487,6 +535,7 @@ export function MasrofatApp() {
     name: string;
     type: WalletType;
     initialBalance: number;
+    currency?: string;
   }) {
     const res = await createWallet(payload);
     if (res.offlineQueued) {
@@ -527,6 +576,56 @@ export function MasrofatApp() {
       await refreshPendingCount();
       return;
     }
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleCreateDebt(payload: {
+    personName: string;
+    direction: DebtDirection;
+    totalAmount: number;
+    dueDate?: string | null;
+    walletId?: string | null;
+    notes?: string | null;
+  }) {
+    await createDebt(payload);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleRecordDebtPayment(id: string, amount: number, walletId?: string | null) {
+    await recordDebtPayment(id, amount, walletId);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleDeleteDebt(id: string) {
+    await deleteDebt(id);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleCreateGoal(payload: {
+    name: string;
+    targetAmount: number;
+    savedAmount?: number;
+    targetDate?: string | null;
+    walletId?: string | null;
+    color?: string;
+  }) {
+    await createSavingsGoal(payload);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleContributeGoal(id: string, deltaAmount: number, walletId?: string | null) {
+    await contributeSavingsGoal(id, deltaAmount, walletId);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleDeleteGoal(id: string) {
+    await deleteSavingsGoal(id);
     await loadBootstrap();
     triggerCloudSyncAfterMutation();
   }
@@ -594,10 +693,34 @@ export function MasrofatApp() {
             onQuickAdd={() => setQuickAddOpen(true)}
             canLockNow={appLockEnabled}
             onLockNow={() => setLockTrigger((n) => n + 1)}
+            unitMode={displayPrefs.unitMode}
+            onToggleUnitMode={() =>
+              updateDisplayPrefs({
+                unitMode: displayPrefs.unitMode === 'centime' ? 'dzd' : 'centime',
+              })
+            }
+            privacyHidden={displayPrefs.privacyHidden}
+            onTogglePrivacy={() =>
+              updateDisplayPrefs({ privacyHidden: !displayPrefs.privacyHidden })
+            }
           />
 
         <main className="flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
           <div className="max-w-[1440px] mx-auto space-y-5 sm:space-y-6">
+            {eveningReminderBanner && (
+              <div className="p-3 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[var(--text-primary)]">
+                  تذكير مسائي: لم تسجّل أي مصروف لليوم بعد — أضف مصاريفك في ثوانٍ من الشريط أعلاه.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEveningReminderBanner(false)}
+                  className="ledger-btn-secondary h-7 px-2.5 rounded-lg text-xs"
+                >
+                  حسناً
+                </button>
+              </div>
+            )}
             {isGuestUser && effectiveTab !== 'settings' && (
               <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--hairline)] flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-[var(--text-secondary)]">
@@ -634,6 +757,7 @@ export function MasrofatApp() {
                 periodRange={periodRange}
                 onNavigateLedger={() => setActiveTab('ledger')}
                 onNavigateBudgets={() => setActiveTab('budgets')}
+                userName={user.name}
               />
             )}
 
@@ -678,12 +802,27 @@ export function MasrofatApp() {
               />
             )}
 
+            {effectiveTab === 'debts' && (
+              <DebtsGoalsView
+                debts={debts}
+                savingsGoals={savingsGoals}
+                wallets={wallets}
+                onCreateDebt={handleCreateDebt}
+                onRecordDebtPayment={handleRecordDebtPayment}
+                onDeleteDebt={handleDeleteDebt}
+                onCreateGoal={handleCreateGoal}
+                onContributeGoal={handleContributeGoal}
+                onDeleteGoal={handleDeleteGoal}
+              />
+            )}
+
             {effectiveTab === 'ledger' && (
               <LedgerView
                 transactions={transactions}
                 categories={categories}
                 wallets={wallets}
                 outings={outings}
+                recurringExpenses={recurringExpenses}
                 periodRange={periodRange}
                 onUpdateTransaction={handleUpdateTransaction}
                 onDeleteTransaction={handleDeleteTransaction}

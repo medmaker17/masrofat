@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
   Cpu,
   Loader2,
+  Mic,
+  MicOff,
   Plus,
   Send,
   Sparkles,
@@ -108,6 +110,69 @@ export function SmartInputBar({
   const [clarificationQuestion, setClarificationQuestion] = useState<string | null>(null);
   const [clarificationOptions, setClarificationOptions] = useState<string[]>([]);
   const [draftItems, setDraftItems] = useState<EditableParsedItem[]>([]);
+  const [listeningVoice, setListeningVoice] = useState(false);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  function toggleVoiceInput() {
+    if (listeningVoice && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListeningVoice(false);
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setError('المتصفح الحالي لا يدعم التعرف الصوتي المدمج — جرّب Chrome أو Safari');
+      return;
+    }
+    setError(null);
+    const rec = new SpeechRec();
+    rec.lang = 'ar-DZ';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        setText((prev) => (prev ? `${prev} و ${transcript}` : transcript));
+      }
+    };
+    rec.onerror = () => {
+      setListeningVoice(false);
+      setError('تعذر التقاط الصوت — تأكد من إذن الميكروفون');
+    };
+    rec.onend = () => {
+      setListeningVoice(false);
+    };
+    recognitionRef.current = rec;
+    setListeningVoice(true);
+    try {
+      rec.start();
+    } catch {
+      setListeningVoice(false);
+    }
+  }
 
   useEffect(() => {
     if (!aiEnabled) return;
@@ -438,9 +503,30 @@ export function SmartInputBar({
               type="text"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="اكتب بالدارجة أو العربية: 10 دج مية، 500 دج بنزين، دخلتلي 50000 دج"
-              className="ledger-input w-full h-11 ps-10 pe-3 rounded-xl text-sm sm:text-base"
+              placeholder={
+                listeningVoice
+                  ? 'جاري الاستماع بالدارجة...'
+                  : 'اكتب بالدارجة أو العربية: 10 دج مية، 500 دج بنزين، دخلتلي 50000 دج'
+              }
+              className="ledger-input w-full h-11 ps-10 pe-11 rounded-xl text-sm sm:text-base"
             />
+            <button
+              type="button"
+              onClick={toggleVoiceInput}
+              aria-label={listeningVoice ? 'إيقاف الإدخال الصوتي' : 'إدخال بالصوت بالدارجة'}
+              title={listeningVoice ? 'إيقاف الاستماع' : 'تسجيل مصروف بالصوت'}
+              className={`absolute end-2 w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                listeningVoice
+                  ? 'bg-[var(--negative-soft)] text-[var(--negative)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-raised)]'
+              }`}
+            >
+              {listeningVoice ? (
+                <MicOff size={17} strokeWidth={1.5} />
+              ) : (
+                <Mic size={17} strokeWidth={1.5} />
+              )}
+            </button>
           </div>
           <button
             type="submit"

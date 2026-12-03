@@ -5,16 +5,121 @@ const dzdFormatter = new Intl.NumberFormat('ar', {
   maximumFractionDigits: 2,
 });
 
+const DISPLAY_PREFS_KEY = 'masrofat_display_prefs_v1';
+
+export interface DisplayPrefs {
+  unitMode: 'dzd' | 'centime';
+  privacyHidden: boolean;
+  eurRateDzd: number;
+  usdRateDzd: number;
+}
+
+const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
+  unitMode: 'dzd',
+  privacyHidden: false,
+  eurRateDzd: 245,
+  usdRateDzd: 230,
+};
+
+let memoryDisplayPrefs: DisplayPrefs = { ...DEFAULT_DISPLAY_PREFS };
+
+export function getDisplayPrefs(): DisplayPrefs {
+  if (typeof localStorage === 'undefined') {
+    return { ...memoryDisplayPrefs };
+  }
+  try {
+    const raw = localStorage.getItem(DISPLAY_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_DISPLAY_PREFS };
+    const parsed = JSON.parse(raw) as Partial<DisplayPrefs>;
+    return {
+      unitMode: parsed.unitMode === 'centime' ? 'centime' : 'dzd',
+      privacyHidden: Boolean(parsed.privacyHidden),
+      eurRateDzd:
+        typeof parsed.eurRateDzd === 'number' && parsed.eurRateDzd > 0
+          ? parsed.eurRateDzd
+          : DEFAULT_DISPLAY_PREFS.eurRateDzd,
+      usdRateDzd:
+        typeof parsed.usdRateDzd === 'number' && parsed.usdRateDzd > 0
+          ? parsed.usdRateDzd
+          : DEFAULT_DISPLAY_PREFS.usdRateDzd,
+    };
+  } catch {
+    return { ...memoryDisplayPrefs };
+  }
+}
+
+export function updateDisplayPrefs(patch: Partial<DisplayPrefs>): DisplayPrefs {
+  const next: DisplayPrefs = {
+    ...getDisplayPrefs(),
+    ...patch,
+  };
+  memoryDisplayPrefs = next;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(DISPLAY_PREFS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('masrofat:display-prefs'));
+  }
+  return next;
+}
+
+export function resetDisplayPrefsForTests(): void {
+  memoryDisplayPrefs = { ...DEFAULT_DISPLAY_PREFS };
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(DISPLAY_PREFS_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function subscribeDisplayPrefs(cb: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  window.addEventListener('masrofat:display-prefs', cb);
+  return () => window.removeEventListener('masrofat:display-prefs', cb);
+}
+
+export function convertToDZD(amount: number, currency = 'DZD'): number {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const code = (currency || 'DZD').toUpperCase();
+  if (code === 'DZD') return safe;
+  const prefs = getDisplayPrefs();
+  if (code === 'EUR') return safe * prefs.eurRateDzd;
+  if (code === 'USD') return safe * prefs.usdRateDzd;
+  return safe;
+}
+
 export function formatDZD(amount: number, options?: { showPlus?: boolean }): string {
   const safe = Number.isFinite(amount) ? amount : 0;
+  const prefs = getDisplayPrefs();
+  const unitLabel = prefs.unitMode === 'centime' ? 'سنتيم' : 'دج';
+  if (prefs.privacyHidden) {
+    return `••••• ${unitLabel}`;
+  }
+  const scaled = prefs.unitMode === 'centime' ? safe * 100 : safe;
+  const absFormatted = dzdFormatter.format(Math.abs(scaled));
+  if (scaled < 0) {
+    return `-${absFormatted} ${unitLabel}`;
+  }
+  if (options?.showPlus && scaled > 0) {
+    return `+${absFormatted} ${unitLabel}`;
+  }
+  return `${absFormatted} ${unitLabel}`;
+}
+
+export function formatCurrencyAmount(amount: number, currency = 'DZD'): string {
+  const code = (currency || 'DZD').toUpperCase();
+  if (code === 'DZD') return formatDZD(amount);
+  const prefs = getDisplayPrefs();
+  if (prefs.privacyHidden) return `••••• ${code}`;
+  const safe = Number.isFinite(amount) ? amount : 0;
   const absFormatted = dzdFormatter.format(Math.abs(safe));
-  if (safe < 0) {
-    return `-${absFormatted} دج`;
-  }
-  if (options?.showPlus && safe > 0) {
-    return `+${absFormatted} دج`;
-  }
-  return `${absFormatted} دج`;
+  return `${safe < 0 ? '-' : ''}${absFormatted} ${code}`;
 }
 
 export function formatNumberLatn(value: number): string {

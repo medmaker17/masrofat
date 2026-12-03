@@ -4,6 +4,7 @@ import React from 'react';
 import {
   Bot,
   Compass,
+  Landmark,
   LayoutDashboard,
   ListOrdered,
   LogOut,
@@ -14,7 +15,7 @@ import {
 import { AI_ENABLED } from '../lib/variant';
 import type { User } from '../types';
 
-export type NavTab = 'dashboard' | 'assistant' | 'outings' | 'budgets' | 'ledger' | 'settings';
+export type NavTab = 'dashboard' | 'assistant' | 'outings' | 'budgets' | 'debts' | 'ledger' | 'settings';
 
 const ALL_NAV_ITEMS: Array<{
   id: NavTab;
@@ -26,6 +27,7 @@ const ALL_NAV_ITEMS: Array<{
   { id: 'assistant', label: 'المساعد الذكي', shortLabel: 'المساعد', icon: Bot },
   { id: 'outings', label: 'الخرجات', shortLabel: 'الخرجات', icon: Compass },
   { id: 'budgets', label: 'الميزانيات والمتكررة', shortLabel: 'الميزانيات', icon: PieChart },
+  { id: 'debts', label: 'الديون والأهداف', shortLabel: 'الديون', icon: Landmark },
   { id: 'ledger', label: 'سجل العمليات', shortLabel: 'السجل', icon: ListOrdered },
   { id: 'settings', label: 'الإعدادات والمحافظ', shortLabel: 'الإعدادات', icon: Settings },
 ];

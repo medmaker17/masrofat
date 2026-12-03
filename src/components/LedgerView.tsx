@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Check, Edit3, Search, Trash2, X } from 'lucide-react';
-import type { Category, Outing, Transaction, TransactionType, Wallet } from '@/types';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Edit3, List, Search, Trash2, X } from 'lucide-react';
+import type { Category, Outing, RecurringExpense, Transaction, TransactionType, Wallet } from '@/types';
 import {
   filterTransactionsByPeriod,
   formatDateShort,
   formatDZD,
+  getMonthLabel,
   type PeriodRange,
 } from './format';
 
@@ -15,6 +16,7 @@ interface LedgerViewProps {
   categories: Category[];
   wallets: Wallet[];
   outings: Outing[];
+  recurringExpenses?: RecurringExpense[];
   periodRange: PeriodRange;
   onUpdateTransaction: (
     id: string,
@@ -38,10 +40,14 @@ export function LedgerView({
   categories,
   wallets,
   outings,
+  recurringExpenses = [],
   periodRange,
   onUpdateTransaction,
   onDeleteTransaction,
 }: LedgerViewProps) {
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  const [calendarMonth, setCalendarMonth] = useState(periodRange.month);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState<'all' | TransactionType>('all');
   const [filterCategoryId, setFilterCategoryId] = useState('');
@@ -123,8 +129,196 @@ export function LedgerView({
     }
   }
 
+  function shiftCalendarMonth(delta: number) {
+    const [y, m] = calendarMonth.split('-').map(Number);
+    const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+    setCalendarMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+    setSelectedDay(null);
+  }
+
+  const calendarData = useMemo(() => {
+    const [y, m] = calendarMonth.split('-').map(Number);
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const firstWeekday = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0=Sun..6=Sat
+
+    const dayTotals = new Map<string, { expense: number; income: number; txs: Transaction[] }>();
+    for (const tx of transactions) {
+      if (!tx.date.startsWith(calendarMonth)) continue;
+      const rec = dayTotals.get(tx.date) || { expense: 0, income: 0, txs: [] };
+      if (tx.type === 'expense') rec.expense += tx.amount;
+      else if (tx.type === 'income') rec.income += tx.amount;
+      rec.txs.push(tx);
+      dayTotals.set(tx.date, rec);
+    }
+
+    const recurringByDay = new Map<string, RecurringExpense[]>();
+    for (const r of recurringExpenses) {
+      if (!r.isActive || !r.nextDueDate.startsWith(calendarMonth)) continue;
+      const list = recurringByDay.get(r.nextDueDate) || [];
+      list.push(r);
+      recurringByDay.set(r.nextDueDate, list);
+    }
+
+    let peakDate = '';
+    let peakExpense = 0;
+    for (const [date, info] of dayTotals.entries()) {
+      if (info.expense > peakExpense) {
+        peakExpense = info.expense;
+        peakDate = date;
+      }
+    }
+
+    return { daysInMonth, firstWeekday, dayTotals, recurringByDay, peakDate, peakExpense };
+  }, [calendarMonth, transactions, recurringExpenses]);
+
   return (
     <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-raised)]">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+              viewMode === 'list'
+                ? 'bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--hairline)]'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            <List size={14} strokeWidth={1.5} />
+            <span>عرض القائمة</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('calendar')}
+            className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+              viewMode === 'calendar'
+                ? 'bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--hairline)]'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            <CalendarDays size={14} strokeWidth={1.5} />
+            <span>التقويم الشهري</span>
+          </button>
+        </div>
+
+        {viewMode === 'calendar' && calendarData.peakDate && (
+          <span className="text-xs text-[var(--text-muted)] font-mono-num">
+            ذروة الصرف: {formatDateShort(calendarData.peakDate)} ({formatDZD(calendarData.peakExpense)})
+          </span>
+        )}
+      </div>
+
+      {viewMode === 'calendar' ? (
+        <section className="ledger-card rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => shiftCalendarMonth(-1)}
+              className="ledger-btn-secondary h-8 w-8 rounded-lg flex items-center justify-center"
+              aria-label="الشهر السابق"
+            >
+              <ChevronRight size={16} strokeWidth={1.5} />
+            </button>
+            <h2 className="text-base font-medium text-[var(--text-primary)]">
+              {getMonthLabel(calendarMonth)}
+            </h2>
+            <button
+              type="button"
+              onClick={() => shiftCalendarMonth(1)}
+              className="ledger-btn-secondary h-8 w-8 rounded-lg flex items-center justify-center"
+              aria-label="الشهر التالي"
+            >
+              <ChevronLeft size={16} strokeWidth={1.5} />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] text-[var(--text-muted)]">
+            {['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'].map((d) => (
+              <div key={d} className="py-1 font-medium">{d}</div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5">
+            {Array.from({ length: calendarData.firstWeekday }).map((_, idx) => (
+              <div key={`pad-${idx}`} className="min-h-[64px] rounded-lg bg-transparent" />
+            ))}
+            {Array.from({ length: calendarData.daysInMonth }).map((_, idx) => {
+              const dayNum = idx + 1;
+              const iso = `${calendarMonth}-${String(dayNum).padStart(2, '0')}`;
+              const info = calendarData.dayTotals.get(iso);
+              const due = calendarData.recurringByDay.get(iso) || [];
+              const isSelected = selectedDay === iso;
+              const isPeak = calendarData.peakDate === iso && (info?.expense || 0) > 0;
+
+              return (
+                <button
+                  key={iso}
+                  type="button"
+                  onClick={() => setSelectedDay(isSelected ? null : iso)}
+                  className={`min-h-[68px] p-1.5 rounded-lg border text-start flex flex-col justify-between transition-colors ${
+                    isSelected
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : isPeak
+                        ? 'border-[var(--negative)]/40 bg-[var(--negative-soft)]/40'
+                        : 'border-[var(--hairline)] bg-[var(--bg-page)] hover:bg-[var(--bg-raised)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[11px] font-mono-num">
+                    <span className="text-[var(--text-primary)] font-medium">{dayNum}</span>
+                    {due.length > 0 && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--warning)]" title="فاتورة متكررة مستحقة" />
+                    )}
+                  </div>
+                  <div className="space-y-0.5 text-[10px] font-mono-num truncate">
+                    {info && info.expense > 0 && (
+                      <div className="text-[var(--negative)] truncate">-{formatDZD(info.expense)}</div>
+                    )}
+                    {info && info.income > 0 && (
+                      <div className="text-[var(--accent)] truncate">+{formatDZD(info.income)}</div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedDay && (
+            <div className="pt-3 border-t border-[var(--hairline)] space-y-2">
+              <div className="text-xs font-medium text-[var(--text-primary)] font-mono-num">
+                تفاصيل يوم {formatDateShort(selectedDay)}
+              </div>
+              {(calendarData.recurringByDay.get(selectedDay) || []).map((r) => (
+                <div
+                  key={r.id}
+                  className="p-2.5 rounded-lg bg-[var(--warning-soft)] text-xs flex items-center justify-between"
+                >
+                  <span>فاتورة متكررة مستحقة: {r.name}</span>
+                  <span className="font-mono-num">{formatDZD(r.amount)}</span>
+                </div>
+              ))}
+              {(calendarData.dayTotals.get(selectedDay)?.txs || []).length === 0 ? (
+                <div className="text-xs text-[var(--text-muted)]">لا توجد عمليات مسجلة في هذا اليوم</div>
+              ) : (
+                <div className="divide-y divide-[var(--hairline)]">
+                  {(calendarData.dayTotals.get(selectedDay)?.txs || []).map((tx) => (
+                    <div key={tx.id} className="py-2 flex items-center justify-between text-xs">
+                      <span className="text-[var(--text-primary)]">{tx.description}</span>
+                      <span
+                        className={`font-mono-num ${
+                          tx.type === 'income' ? 'text-[var(--accent)]' : 'text-[var(--negative)]'
+                        }`}
+                      >
+                        {tx.type === 'income' ? '+' : '-'}{formatDZD(tx.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      ) : (
+        <>
       {/* Filters */}
       <section className="ledger-card rounded-2xl p-4 space-y-3" aria-label="تصفية سجل العمليات">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -386,6 +580,8 @@ export function LedgerView({
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 }
