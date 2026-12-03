@@ -4,6 +4,7 @@ import React from 'react';
 import {
   Calendar,
   CloudOff,
+  Lock,
   Moon,
   Plus,
   RefreshCw,
@@ -28,6 +29,8 @@ interface TopBarProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onQuickAdd: () => void;
+  canLockNow?: boolean;
+  onLockNow?: () => void;
 }
 
 const PERIOD_OPTIONS: Array<{ value: PeriodKey; label: string }> = [
@@ -54,6 +57,8 @@ export function TopBar({
   theme,
   onToggleTheme,
   onQuickAdd,
+  canLockNow,
+  onLockNow,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 safe-top bg-[var(--bg-page)]/95 backdrop-blur-sm border-b border-[var(--hairline)] px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3">
@@ -134,6 +139,18 @@ export function TopBar({
               />
             </button>
           </div>
+
+          {canLockNow && onLockNow && (
+            <button
+              type="button"
+              onClick={onLockNow}
+              className="ledger-btn-secondary w-9 h-9 rounded-lg flex items-center justify-center"
+              aria-label="قفل التطبيق الآن"
+              title="قفل التطبيق الآن"
+            >
+              <Lock size={17} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
+            </button>
+          )}
 
           <button
             type="button"

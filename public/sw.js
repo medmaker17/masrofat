@@ -1,15 +1,27 @@
-const CACHE_NAME = 'masrofat-shell-v1';
-const APP_SHELL_ASSETS = [
-  '/',
-  '/manifest.json',
-  '/icon-192.svg',
-  '/icon-512.svg',
-];
+const CACHE_NAME = 'masrofat-shell-v2';
+
+function getScopeBasePath() {
+  try {
+    const scopePath = new URL(self.registration.scope).pathname.replace(/\/+$/, '');
+    return scopePath === '/' ? '' : scopePath;
+  } catch {
+    return '';
+  }
+}
 
 self.addEventListener('install', (event) => {
+  const base = getScopeBasePath();
+  const assets = [
+    `${base}/`,
+    `${base}/app/`,
+    `${base}/manifest.json`,
+    `${base}/apple-touch-icon.png`,
+    `${base}/icon-192.png`,
+    `${base}/icon-512.png`,
+  ];
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(APP_SHELL_ASSETS).catch(() => undefined);
+      return Promise.all(assets.map((u) => cache.add(u).catch(() => undefined)));
     })
   );
   self.skipWaiting();
@@ -35,10 +47,16 @@ function isUncacheableRequest(request, url) {
   if (url.origin !== self.location.origin) {
     return true;
   }
+  const base = getScopeBasePath();
+  const relPath = base && url.pathname.startsWith(base)
+    ? url.pathname.slice(base.length) || '/'
+    : url.pathname;
   if (
-    url.pathname.startsWith('/api/auth') ||
-    url.pathname.startsWith('/api/sync') ||
-    url.pathname.startsWith('/api/')
+    relPath.startsWith('/api/') ||
+    relPath.startsWith('/cloud/') ||
+    relPath.startsWith('/.netlify/') ||
+    relPath.startsWith('/downloads/') ||
+    relPath.startsWith('/models/')
   ) {
     return true;
   }
@@ -49,12 +67,12 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Never cache /api/auth, /api/sync, non-GET requests, or other API routes
   if (isUncacheableRequest(request, url)) {
     return;
   }
 
-  // Navigation requests: network-first with offline fallback to cached app shell
+  const base = getScopeBasePath();
+
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -68,13 +86,16 @@ self.addEventListener('fetch', (event) => {
         .catch(async () => {
           const cached = await caches.match(request);
           if (cached) return cached;
-          return caches.match('/');
+          if (url.pathname.includes('/app')) {
+            const appShell = await caches.match(`${base}/app/`);
+            if (appShell) return appShell;
+          }
+          return caches.match(`${base}/`);
         })
     );
     return;
   }
 
-  // Static assets (_next/static, icons, manifest, fonts): cache-first with network fallback
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) {

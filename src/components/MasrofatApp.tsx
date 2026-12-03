@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { registerOnlineSyncListener } from '@/lib/offline/sync-queue';
-import { AI_ENABLED } from '@/lib/variant';
+import { AI_ENABLED, resolveRuntimeAiEnabled } from '@/lib/variant';
 import { normalizeSyncPhrase, validateSyncPhrase } from '@/lib/cloud-sync/chain';
 import { isCloudOrigin, isCloudSyncConfigured } from '@/lib/cloud-sync/config';
 import { isBrowserOnline } from '@/lib/cloud-sync/connectivity';
@@ -51,6 +51,7 @@ import type {
   WalletType,
 } from '@/types';
 import { AiAssistantView } from '@/components/AiAssistantView';
+import { AppLockGate } from '@/components/AppLockGate';
 import { AuthScreen } from '@/components/AuthScreen';
 import { BudgetsView } from '@/components/BudgetsView';
 import { DashboardView } from '@/components/DashboardView';
@@ -86,6 +87,9 @@ export function MasrofatApp() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [cloudSyncLabel, setCloudSyncLabel] = useState<string | undefined>(undefined);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState<boolean>(AI_ENABLED);
+  const [lockTrigger, setLockTrigger] = useState(0);
+  const [appLockEnabled, setAppLockEnabled] = useState(false);
 
   const periodRange = useMemo(
     () => computePeriodRange(period, customFrom, customTo),
@@ -162,6 +166,7 @@ export function MasrofatApp() {
   }, [loadBootstrap]);
 
   useEffect(() => {
+    setAiEnabled(resolveRuntimeAiEnabled());
     const currentTheme = document.documentElement.getAttribute('data-theme');
     if (currentTheme === 'dark' || currentTheme === 'light') {
       setTheme(currentTheme);
@@ -553,39 +558,43 @@ export function MasrofatApp() {
     );
   }
 
-  const effectiveTab: NavTab = !AI_ENABLED && activeTab === 'assistant' ? 'dashboard' : activeTab;
+  const effectiveTab: NavTab = !aiEnabled && activeTab === 'assistant' ? 'dashboard' : activeTab;
   const activeNavItem = NAV_ITEMS.find((n) => n.id === effectiveTab) || NAV_ITEMS[0];
   const isGuestUser = Boolean(
     user.isGuest || user.email === 'guest@local' || user.email.endsWith('@guest.local')
   );
 
   return (
-    <div className="min-h-dvh flex bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
-      <DesktopSidebar
-        activeTab={effectiveTab}
-        onSelectTab={setActiveTab}
-        user={user}
-        onLogout={handleLogout}
-      />
-
-      <div className="flex-1 min-w-0 flex flex-col pb-24 md:pb-8">
-        <TopBar
-          title={activeNavItem.label}
-          period={period}
-          onPeriodChange={setPeriod}
-          customFrom={customFrom}
-          customTo={customTo}
-          onCustomFromChange={setCustomFrom}
-          onCustomToChange={setCustomTo}
-          isOnline={isOnline}
-          pendingCount={pendingCount}
-          isSyncing={isSyncing}
-          cloudSyncLabel={cloudSyncLabel}
-          onSyncNow={handleSyncNow}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onQuickAdd={() => setQuickAddOpen(true)}
+    <AppLockGate lockTrigger={lockTrigger} onConfigSync={setAppLockEnabled}>
+      <div className="min-h-dvh flex bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
+        <DesktopSidebar
+          activeTab={effectiveTab}
+          onSelectTab={setActiveTab}
+          user={user}
+          onLogout={handleLogout}
+          aiEnabled={aiEnabled}
         />
+
+        <div className="flex-1 min-w-0 flex flex-col pb-24 md:pb-8">
+          <TopBar
+            title={activeNavItem.label}
+            period={period}
+            onPeriodChange={setPeriod}
+            customFrom={customFrom}
+            customTo={customTo}
+            onCustomFromChange={setCustomFrom}
+            onCustomToChange={setCustomTo}
+            isOnline={isOnline}
+            pendingCount={pendingCount}
+            isSyncing={isSyncing}
+            cloudSyncLabel={cloudSyncLabel}
+            onSyncNow={handleSyncNow}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onQuickAdd={() => setQuickAddOpen(true)}
+            canLockNow={appLockEnabled}
+            onLockNow={() => setLockTrigger((n) => n + 1)}
+          />
 
         <main className="flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
           <div className="max-w-[1440px] mx-auto space-y-5 sm:space-y-6">
@@ -610,6 +619,7 @@ export function MasrofatApp() {
                 outings={outings}
                 userRules={userRules}
                 isOnline={isOnline}
+                aiEnabled={aiEnabled}
                 onSaveItems={handleSaveTransactions}
               />
             )}
@@ -627,7 +637,7 @@ export function MasrofatApp() {
               />
             )}
 
-            {AI_ENABLED && effectiveTab === 'assistant' && (
+            {aiEnabled && effectiveTab === 'assistant' && (
               <AiAssistantView
                 wallets={wallets}
                 categories={categories}
@@ -698,6 +708,8 @@ export function MasrofatApp() {
                 onDeleteCategory={handleDeleteCategory}
                 onImportBackup={handleImportBackup}
                 onReloadBootstrap={loadBootstrap}
+                onAppLockChange={setAppLockEnabled}
+                aiEnabled={aiEnabled}
                 user={user}
               />
             )}
@@ -705,7 +717,7 @@ export function MasrofatApp() {
         </main>
       </div>
 
-      <MobileBottomNav activeTab={effectiveTab} onSelectTab={setActiveTab} />
+      <MobileBottomNav activeTab={effectiveTab} onSelectTab={setActiveTab} aiEnabled={aiEnabled} />
 
       <QuickAddModal
         open={quickAddOpen}
@@ -716,5 +728,6 @@ export function MasrofatApp() {
         onSave={(item) => handleSaveTransactions([item], [])}
       />
     </div>
+    </AppLockGate>
   );
 }

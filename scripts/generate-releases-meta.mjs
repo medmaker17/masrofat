@@ -20,6 +20,13 @@ const PLATFORMS = [
     lite: 'Masrofat-Lite-Android.apk',
   },
   {
+    id: 'ios',
+    label: 'iOS / iPhone',
+    extension: '.mobileconfig',
+    ai: 'Masrofat-AI-iOS.mobileconfig',
+    lite: 'Masrofat-Lite-iOS.mobileconfig',
+  },
+  {
     id: 'windows',
     label: 'Windows',
     extension: '.exe',
@@ -103,6 +110,21 @@ async function main() {
 
   fs.writeFileSync(OUTPUT_FILE, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
   console.log(`Wrote ${path.relative(ROOT, OUTPUT_FILE)}`);
+
+  if (fs.existsSync(RELEASES_DIR)) {
+    const sumLines = [];
+    for (const pid of Object.keys(platforms)) {
+      for (const variant of [platforms[pid].variants.ai, platforms[pid].variants.lite]) {
+        if (variant.sha256 && fs.existsSync(path.join(RELEASES_DIR, variant.fileName))) {
+          sumLines.push(`${variant.sha256}  ${variant.fileName}`);
+        }
+      }
+    }
+    if (sumLines.length > 0) {
+      fs.writeFileSync(path.join(RELEASES_DIR, 'SHA256SUMS.txt'), `${sumLines.join('\n')}\n`, 'utf8');
+      console.log(`Updated ${path.relative(ROOT, path.join(RELEASES_DIR, 'SHA256SUMS.txt'))}`);
+    }
+  }
 }
 
 main().catch((err) => {

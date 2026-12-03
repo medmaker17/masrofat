@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { IBM_Plex_Mono, IBM_Plex_Sans_Arabic } from 'next/font/google';
+import { PwaRegistrar } from '@/components/PwaRegistrar';
 import './globals.css';
 
 const ibmPlexSansArabic = IBM_Plex_Sans_Arabic({
@@ -20,6 +21,10 @@ export const metadata: Metadata = {
   title: 'مصروفات — دفتر الحسابات اليومي',
   description: 'إدارة المصاريف والميزانيات والمحافظ بالدارجة الجزائرية والعربية مع دعم العمل دون اتصال',
   manifest: '/manifest.json',
+  icons: {
+    icon: '/icon-192.png',
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
@@ -64,6 +69,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-dvh overflow-x-hidden antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--text-primary)]">
+        <PwaRegistrar />
         {children}
       </body>
     </html>

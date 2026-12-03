@@ -82,10 +82,19 @@ const VALID_TYPES = new Set<TransactionType>(['expense', 'income', 'transfer']);
 
 function escapeCsvField(value: string | number | null | undefined): string {
   const str = value === null || value === undefined ? '' : String(value);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+  const safeStr =
+    typeof value === 'string' && /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\r\n]/.test(safeStr)) {
+    return `"${safeStr.replace(/"/g, '""')}"`;
   }
-  return str;
+  return safeStr;
+}
+
+function unescapeFormulaPrefix(value: string): string {
+  if (value.length >= 2 && value[0] === "'" && /^[=+\-@\t\r]/.test(value.slice(1))) {
+    return value.slice(1);
+  }
+  return value;
 }
 
 function normalizeType(raw: unknown): TransactionType | null {
@@ -318,8 +327,13 @@ function validateJsonImport(rawText: string): ImportValidationResult {
     errors.push('الملف لا يحتوي على أي بيانات صالحة للاستيراد');
   }
 
+  const MAX_IMPORT_ROWS = 25_000;
+  if (rawTransactions.length > MAX_IMPORT_ROWS) {
+    errors.push(`عدد العمليات يتجاوز الحد الآمن (${MAX_IMPORT_ROWS} عملية)`);
+  }
+
   const validTransactions: ImportTransactionRow[] = [];
-  rawTransactions.forEach((item, index) => {
+  rawTransactions.slice(0, MAX_IMPORT_ROWS).forEach((item, index) => {
     if (!item || typeof item !== 'object') {
       errors.push(`العملية رقم ${index + 1} غير صالحة`);
       return;
@@ -327,7 +341,7 @@ function validateJsonImport(rawText: string): ImportValidationResult {
     const row = item as Record<string, unknown>;
     const type = normalizeType(row.type);
     const amount = Number(row.amount);
-    const description = typeof row.description === 'string' ? row.description.trim() : '';
+    const description = typeof row.description === 'string' ? row.description.trim().slice(0, 500) : '';
     const date = row.date;
 
     if (!type || !VALID_TYPES.has(type)) {
@@ -356,7 +370,7 @@ function validateJsonImport(rawText: string): ImportValidationResult {
       toWalletId: typeof row.toWalletId === 'string' ? row.toWalletId : null,
       outingId: typeof row.outingId === 'string' ? row.outingId : null,
       date: date.slice(0, 10),
-      notes: typeof row.notes === 'string' ? row.notes : null,
+      notes: typeof row.notes === 'string' ? row.notes.slice(0, 1000) : null,
       source: 'import',
     });
   });
@@ -437,6 +451,17 @@ function validateCsvImport(rawText: string): ImportValidationResult {
   }
 
   const transactions: ImportTransactionRow[] = [];
+  const MAX_IMPORT_ROWS = 25_000;
+  if (rows.length - 1 > MAX_IMPORT_ROWS) {
+    return {
+      valid: false,
+      format: 'csv',
+      data: null,
+      errors: [`عدد الصفوف يتجاوز الحد الآمن (${MAX_IMPORT_ROWS} عملية)`],
+      warnings: [],
+      summary: emptySummary,
+    };
+  }
 
   for (let i = 1; i < rows.length; i += 1) {
     const row = rows[i];
@@ -444,7 +469,7 @@ function validateCsvImport(rawText: string): ImportValidationResult {
     const rawDate = row[dateIdx]?.trim() ?? '';
     const rawType = row[typeIdx]?.trim() ?? '';
     const rawAmount = row[amountIdx]?.trim() ?? '';
-    const rawDesc = row[descIdx]?.trim() ?? '';
+    const rawDesc = unescapeFormulaPrefix(row[descIdx]?.trim() ?? '').slice(0, 500);
 
     const type = normalizeType(rawType);
     const amount = Number(rawAmount);
@@ -471,11 +496,11 @@ function validateCsvImport(rawText: string): ImportValidationResult {
       type,
       amount,
       description: rawDesc,
-      categoryName: catIdx >= 0 ? row[catIdx]?.trim() || null : null,
-      walletName: walletIdx >= 0 ? row[walletIdx]?.trim() || null : null,
-      toWalletName: toWalletIdx >= 0 ? row[toWalletIdx]?.trim() || null : null,
-      outingName: outingIdx >= 0 ? row[outingIdx]?.trim() || null : null,
-      notes: notesIdx >= 0 ? row[notesIdx]?.trim() || null : null,
+      categoryName: catIdx >= 0 ? unescapeFormulaPrefix(row[catIdx]?.trim() || '') || null : null,
+      walletName: walletIdx >= 0 ? unescapeFormulaPrefix(row[walletIdx]?.trim() || '') || null : null,
+      toWalletName: toWalletIdx >= 0 ? unescapeFormulaPrefix(row[toWalletIdx]?.trim() || '') || null : null,
+      outingName: outingIdx >= 0 ? unescapeFormulaPrefix(row[outingIdx]?.trim() || '') || null : null,
+      notes: notesIdx >= 0 ? unescapeFormulaPrefix(row[notesIdx]?.trim() || '').slice(0, 1000) || null : null,
       source: 'import',
     });
   }
@@ -509,6 +534,23 @@ export function parseAndValidateImport(
   rawContent: string,
   format?: 'json' | 'csv'
 ): ImportValidationResult {
+  if (rawContent.length > 10 * 1024 * 1024) {
+    return {
+      valid: false,
+      format: format ?? 'json',
+      data: null,
+      errors: ['حجم ملف الاستيراد يتجاوز الحد الآمن (10 ميغابايت)'],
+      warnings: [],
+      summary: {
+        transactions: 0,
+        categories: 0,
+        wallets: 0,
+        budgets: 0,
+        outings: 0,
+        recurringExpenses: 0,
+      },
+    };
+  }
   const cleaned = rawContent.replace(/^\uFEFF/, '').trim();
   const detectedFormat: 'json' | 'csv' =
     format ?? (cleaned.startsWith('{') || cleaned.startsWith('[') ? 'json' : 'csv');

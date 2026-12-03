@@ -145,11 +145,15 @@ function main() {
     if (fs.existsSync(publicDownloads)) {
       fs.mkdirSync(distDownloads, { recursive: true });
       if (SKIP_WEBSITE_BINARIES) {
-        const metaSrc = path.join(publicDownloads, 'releases.json');
-        if (fs.existsSync(metaSrc)) {
-          fs.copyFileSync(metaSrc, path.join(distDownloads, 'releases.json'));
-          console.log('[build-standalone] Copied releases.json -> dist-website/downloads/ (SKIP_WEBSITE_BINARIES=1)');
+        for (const fileName of fs.readdirSync(publicDownloads)) {
+          if (fileName === 'releases.json' || fileName.endsWith('.mobileconfig')) {
+            fs.copyFileSync(
+              path.join(publicDownloads, fileName),
+              path.join(distDownloads, fileName)
+            );
+          }
         }
+        console.log('[build-standalone] Copied releases.json + *.mobileconfig -> dist-website/downloads/ (SKIP_WEBSITE_BINARIES=1)');
       } else {
         fs.cpSync(publicDownloads, distDownloads, { recursive: true });
         console.log('[build-standalone] Copied public/downloads/ -> dist-website/downloads/');

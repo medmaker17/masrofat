@@ -19,6 +19,7 @@ releases-1.10/
 public/downloads/*.apk
 public/downloads/*.exe
 public/downloads/*.AppImage
+public/downloads/*.ipa
 public/wllama/
 .models/
 *.gguf
@@ -40,6 +41,11 @@ desktop/node_modules/
 # Android build & Gradle cache
 android/app/build/
 android/.gradle/
+
+# iOS build & Capacitor generated public assets
+ios/App/build/
+ios/App/Pods/
+ios/App/App/public/
 
 # Node.js & Next.js
 node_modules/

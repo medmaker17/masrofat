@@ -1,6 +1,6 @@
 {
   "version": "1.10.0",
-  "date": "2026-12-02",
+  "date": "2026-12-03",
   "platforms": {
     "android": {
       "id": "android",
@@ -27,6 +27,35 @@
           "sizeBytes": 3595350,
           "sizeFormatted": "3.43 MB",
           "sha256": "98d60ebb3daf7a4c9f178e37331bd6b8d81ad94c4fc4ec6924f25310e1dc5447",
+          "available": true
+        }
+      }
+    },
+    "ios": {
+      "id": "ios",
+      "label": "iOS / iPhone",
+      "extension": ".mobileconfig",
+      "fileName": "Masrofat-AI-iOS.mobileconfig",
+      "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-iOS.mobileconfig",
+      "sizeBytes": 6158,
+      "sizeFormatted": "0.01 MB",
+      "sha256": "8c404dad96bc751bfda3d4f27e418e6dab212bb47d0631c678394bb8e4b0b802",
+      "available": true,
+      "variants": {
+        "ai": {
+          "fileName": "Masrofat-AI-iOS.mobileconfig",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-iOS.mobileconfig",
+          "sizeBytes": 6158,
+          "sizeFormatted": "0.01 MB",
+          "sha256": "8c404dad96bc751bfda3d4f27e418e6dab212bb47d0631c678394bb8e4b0b802",
+          "available": true
+        },
+        "lite": {
+          "fileName": "Masrofat-Lite-iOS.mobileconfig",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-Lite-iOS.mobileconfig",
+          "sizeBytes": 6139,
+          "sizeFormatted": "0.01 MB",
+          "sha256": "6019630c44ba1bdfb4f50d77307780741838da0ce61e4d44ee0f809e12e157fc",
           "available": true
         }
       }

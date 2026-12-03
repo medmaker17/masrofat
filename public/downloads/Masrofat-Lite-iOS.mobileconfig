@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>FullScreen</key>
+			<true/>
+			<key>Icon</key>
+			<data>
+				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
+				gg==
+			</data>
+			<key>IgnoreManifestScope</key>
+			<false/>
+			<key>IsRemovable</key>
+			<true/>
+			<key>Label</key>
+			<string>مصروفات Lite</string>
+			<key>PayloadDescription</key>
+			<string>يثبّت نسخة مصروفات الخفيفة على الشاشة الرئيسية للآيفون بوضع ملء الشاشة.</string>
+			<key>PayloadDisplayName</key>
+			<string>مصروفات Lite</string>
+			<key>PayloadIdentifier</key>
+			<string>dz.masrofat.app.ios.lite.webclip</string>
+			<key>PayloadType</key>
+			<string>com.apple.webClip.managed</string>
+			<key>PayloadUUID</key>
+			<string>6D5E1A42-7B91-4E2A-9D08-3F4C1B2A0012</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+			<key>Precomposed</key>
+			<true/>
+			<key>URL</key>
+			<string>https://masrofat-dz.netlify.app/app/?variant=lite</string>
+		</dict>
+	</array>
+	<key>PayloadDescription</key>
+	<string>يثبّت نسخة مصروفات الخفيفة على الشاشة الرئيسية للآيفون بوضع ملء الشاشة.</string>
+	<key>PayloadDisplayName</key>
+		<string>مصروفات Lite — تثبيت آيفون (بدون ذكاء اصطناعي)</string>
+	<key>PayloadIdentifier</key>
+	<string>dz.masrofat.app.ios.lite</string>
+	<key>PayloadOrganization</key>
+	<string>Masrofat</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>6D5E1A42-7B91-4E2A-9D08-3F4C1B2A0011</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>

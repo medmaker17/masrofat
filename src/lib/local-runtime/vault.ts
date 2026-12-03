@@ -1,6 +1,7 @@
 import { parseDarijaTransaction, normalizeArabic } from '../ai/darija-engine';
 import { generateArabicInsights, type InsightsReport } from '../ai/insights-engine';
 import { parseAndValidateImport } from '../offline/backup';
+import { sealLocalSecret, unsealLocalSecret } from '../security/keystore';
 import type {
   AIParseResult,
   BootstrapData,
@@ -143,7 +144,7 @@ async function readVault(): Promise<VaultState> {
   }
 
   const db = await openVaultDb();
-  return new Promise((resolve, reject) => {
+  const state = await new Promise<VaultState>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
     const store = tx.objectStore(STORE_NAME);
     const req = store.get(VAULT_KEY);
@@ -171,6 +172,19 @@ async function readVault(): Promise<VaultState> {
     req.onerror = () => reject(req.error || new Error('Failed to read vault'));
     tx.oncomplete = () => db.close();
   });
+
+  if (state.syncConfig) {
+    const [chainPhrase, deviceToken] = await Promise.all([
+      unsealLocalSecret(state.syncConfig.chainPhrase),
+      unsealLocalSecret(state.syncConfig.deviceToken),
+    ]);
+    state.syncConfig = {
+      ...state.syncConfig,
+      ...(chainPhrase !== undefined ? { chainPhrase } : { chainPhrase: undefined }),
+      ...(deviceToken !== undefined ? { deviceToken } : { deviceToken: undefined }),
+    };
+  }
+  return state;
 }
 
 async function writeVault(state: VaultState): Promise<void> {
@@ -179,11 +193,25 @@ async function writeVault(state: VaultState): Promise<void> {
     return;
   }
 
+  const sealedSyncConfig: CloudSyncConfig = {
+    ...state.syncConfig,
+    ...(state.syncConfig.chainPhrase
+      ? { chainPhrase: await sealLocalSecret(state.syncConfig.chainPhrase) }
+      : {}),
+    ...(state.syncConfig.deviceToken
+      ? { deviceToken: await sealLocalSecret(state.syncConfig.deviceToken) }
+      : {}),
+  };
+  const toStore: VaultState = {
+    ...state,
+    syncConfig: sealedSyncConfig,
+  };
+
   const db = await openVaultDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    store.put(state, VAULT_KEY);
+    store.put(toStore, VAULT_KEY);
     tx.oncomplete = () => {
       db.close();
       resolve();

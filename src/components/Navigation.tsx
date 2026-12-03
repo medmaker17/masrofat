@@ -30,15 +30,18 @@ const ALL_NAV_ITEMS: Array<{
   { id: 'settings', label: 'الإعدادات والمحافظ', shortLabel: 'الإعدادات', icon: Settings },
 ];
 
-export const NAV_ITEMS = AI_ENABLED
-  ? ALL_NAV_ITEMS
-  : ALL_NAV_ITEMS.filter((item) => item.id !== 'assistant');
+export function getNavItems(aiEnabled: boolean) {
+  return aiEnabled ? ALL_NAV_ITEMS : ALL_NAV_ITEMS.filter((item) => item.id !== 'assistant');
+}
+
+export const NAV_ITEMS = getNavItems(AI_ENABLED);
 
 interface DesktopSidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   user: User;
   onLogout: () => void;
+  aiEnabled?: boolean;
 }
 
 export function DesktopSidebar({
@@ -46,7 +49,9 @@ export function DesktopSidebar({
   onSelectTab,
   user,
   onLogout,
+  aiEnabled = AI_ENABLED,
 }: DesktopSidebarProps) {
+  const navItems = getNavItems(aiEnabled);
   return (
     <aside className="hidden md:flex md:flex-col md:w-[260px] md:shrink-0 md:sticky md:top-0 md:h-screen bg-[var(--bg-sidebar)] border-e border-[var(--hairline)] p-4">
       <div className="flex items-center gap-3 px-2 py-2 mb-6">
@@ -65,7 +70,7 @@ export function DesktopSidebar({
 
       <div className="text-xs text-[var(--text-muted)] px-2 mb-2">القائمة</div>
       <nav className="flex-1 space-y-1" aria-label="التنقل الرئيسي">
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -122,15 +127,21 @@ export function DesktopSidebar({
 interface MobileBottomNavProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  aiEnabled?: boolean;
 }
 
-export function MobileBottomNav({ activeTab, onSelectTab }: MobileBottomNavProps) {
+export function MobileBottomNav({
+  activeTab,
+  onSelectTab,
+  aiEnabled = AI_ENABLED,
+}: MobileBottomNavProps) {
+  const navItems = getNavItems(aiEnabled);
   return (
     <nav
       className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--bg-card)]/95 backdrop-blur-sm border-t border-[var(--hairline)] px-1 pt-1 pb-1 safe-bottom flex items-center justify-around"
       aria-label="شريط التنقل السفلي"
     >
-      {NAV_ITEMS.map((item) => {
+      {navItems.map((item) => {
         const Icon = item.icon;
         const active = activeTab === item.id;
         return (

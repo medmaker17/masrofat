@@ -103,7 +103,7 @@ function blendPixel(buf, idx, r, g, b, alpha) {
   buf[idx + 3] = Math.round(Math.min(255, buf[idx + 3] + 255 * a * (1 - buf[idx + 3] / 255)));
 }
 
-function renderIcon(size) {
+function renderIcon(size, opaque = false) {
   const rgba = Buffer.alloc(size * size * 4);
   const scale = 512 / size;
   const aa = 0.85 * scale;
@@ -128,7 +128,7 @@ function renderIcon(size) {
 
       // 1. Outer emerald-rimmed Warm Ledger badge (512x512, rx=108)
       const dOuter = sdRoundedBox(px, py, 256, 256, 256, 256, 108);
-      const aOuter = cov(dOuter);
+      const aOuter = opaque ? 1 : cov(dOuter);
       if (aOuter <= 0) continue;
 
       // Base dark ledger background
@@ -138,8 +138,10 @@ function renderIcon(size) {
       rgba[idx + 3] = Math.round(255 * aOuter);
 
       // Subtle emerald outer border ring
-      const dOuterRing = Math.abs(dOuter + 6) - 6;
-      blendPixel(rgba, idx, ...colBgOuter, cov(dOuterRing) * aOuter);
+      if (!opaque) {
+        const dOuterRing = Math.abs(dOuter + 6) - 6;
+        blendPixel(rgba, idx, ...colBgOuter, cov(dOuterRing) * aOuter);
+      }
 
       // 2. Inner ledger card (52..460, rx=82)
       const dCard = sdRoundedBox(px, py, 256, 256, 204, 204, 82);
@@ -188,19 +190,22 @@ function renderIcon(size) {
 }
 
 const targets = [
-  { file: path.join(ROOT, 'assets', 'icon-512.png'), size: 512 },
-  { file: path.join(ROOT, 'assets', 'icon-192.png'), size: 192 },
-  { file: path.join(ROOT, 'public', 'icon-512.png'), size: 512 },
-  { file: path.join(ROOT, 'public', 'icon-192.png'), size: 192 },
+  { file: path.join(ROOT, 'assets', 'icon-512.png'), size: 512, opaque: false },
+  { file: path.join(ROOT, 'assets', 'icon-1024.png'), size: 1024, opaque: true },
+  { file: path.join(ROOT, 'assets', 'icon-192.png'), size: 192, opaque: false },
+  { file: path.join(ROOT, 'public', 'icon-512.png'), size: 512, opaque: false },
+  { file: path.join(ROOT, 'public', 'icon-192.png'), size: 192, opaque: false },
+  { file: path.join(ROOT, 'public', 'apple-touch-icon.png'), size: 180, opaque: true },
 ];
 
 const cache = new Map();
 
-for (const { file, size } of targets) {
+for (const { file, size, opaque } of targets) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (!cache.has(size)) {
-    cache.set(size, renderIcon(size));
+  const cacheKey = `${size}:${opaque ? 'opaque' : 'alpha'}`;
+  if (!cache.has(cacheKey)) {
+    cache.set(cacheKey, renderIcon(size, opaque));
   }
-  fs.writeFileSync(file, cache.get(size));
-  console.log(`Generated ${path.relative(ROOT, file)} (${size}x${size}, ${cache.get(size).length} bytes)`);
+  fs.writeFileSync(file, cache.get(cacheKey));
+  console.log(`Generated ${path.relative(ROOT, file)} (${size}x${size}, ${cache.get(cacheKey).length} bytes)`);
 }

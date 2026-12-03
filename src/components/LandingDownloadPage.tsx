@@ -26,7 +26,7 @@ import { APP_VERSION } from '@/lib/variant';
 import { isCloudOrigin } from '@/lib/cloud-sync/config';
 import { handleIdentityCallback } from '@/lib/cloud-sync/identity';
 
-type PlatformId = 'android' | 'windows' | 'linux';
+type PlatformId = 'android' | 'ios' | 'windows' | 'linux';
 
 interface VariantAsset {
   fileName: string;
@@ -110,6 +110,31 @@ const FALLBACK_RELEASES: ReleasesMeta = {
         },
       },
     },
+    ios: {
+      id: 'ios',
+      label: 'iOS / iPhone',
+      extension: '.mobileconfig',
+      fileName: 'Masrofat-AI-iOS.mobileconfig',
+      url: `${GH_RELEASE_BASE}/Masrofat-AI-iOS.mobileconfig`,
+      sizeBytes: 0,
+      sizeFormatted: null,
+      sha256: null,
+      available: false,
+      variants: {
+        ai: {
+          fileName: 'Masrofat-AI-iOS.mobileconfig',
+          url: `${GH_RELEASE_BASE}/Masrofat-AI-iOS.mobileconfig`,
+          sizeFormatted: null,
+          sha256: null,
+        },
+        lite: {
+          fileName: 'Masrofat-Lite-iOS.mobileconfig',
+          url: `${GH_RELEASE_BASE}/Masrofat-Lite-iOS.mobileconfig`,
+          sizeFormatted: null,
+          sha256: null,
+        },
+      },
+    },
     windows: {
       id: 'windows',
       label: 'Windows',
@@ -180,6 +205,13 @@ const PLATFORM_COPY: Record<
     cardSubtitle: 'حزمة تثبيت مباشرة للهواتف والأجهزة اللوحية',
     installNote: 'افتح الملف بعد التحميل وفعّل التثبيت من هذا المصدر عند الطلب.',
   },
+  ios: {
+    primaryCta: 'تثبيت للآيفون (مجاناً)',
+    extLabel: '.mobileconfig',
+    cardTitle: 'iOS / iPhone',
+    cardSubtitle: 'تثبيت مجاني 0 دج دون حساب مطوّر آبل (بوضع التطبيق المستقل)',
+    installNote: 'حمّل الملف عبر Safari ثم افتح الإعدادات ← تم تنزيل ملف التعريف ← تثبيت.',
+  },
   windows: {
     primaryCta: 'تحميل لويندوز',
     extLabel: '.exe',
@@ -198,6 +230,16 @@ const PLATFORM_COPY: Record<
 
 function detectOS(ua: string): PlatformId {
   const lower = ua.toLowerCase();
+  if (lower.includes('iphone') || lower.includes('ipad') || lower.includes('ipod')) {
+    return 'ios';
+  }
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.platform === 'MacIntel' &&
+    navigator.maxTouchPoints > 1
+  ) {
+    return 'ios';
+  }
   if (lower.includes('android')) return 'android';
   if (lower.includes('windows') || lower.includes('win64') || lower.includes('win32')) {
     return 'windows';
@@ -210,7 +252,9 @@ function formatMB(bytes: number): string {
 }
 
 function PlatformIcon({ id }: { id: PlatformId }) {
-  if (id === 'android') return <Smartphone size={18} strokeWidth={1.5} aria-hidden="true" />;
+  if (id === 'android' || id === 'ios') {
+    return <Smartphone size={18} strokeWidth={1.5} aria-hidden="true" />;
+  }
   if (id === 'windows') return <Monitor size={18} strokeWidth={1.5} aria-hidden="true" />;
   return <Terminal size={18} strokeWidth={1.5} aria-hidden="true" />;
 }
@@ -278,6 +322,13 @@ export function LandingDownloadPage() {
                 ? `https://github.com/${repo}/releases/latest/download/${FALLBACK_RELEASES.platforms.android.fileName}`
                 : `${BASE_PATH}/downloads/${FALLBACK_RELEASES.platforms.android.fileName}`,
           },
+          ios: {
+            ...FALLBACK_RELEASES.platforms.ios,
+            url:
+              isGithubPages && repo
+                ? `https://github.com/${repo}/releases/latest/download/${FALLBACK_RELEASES.platforms.ios.fileName}`
+                : `${BASE_PATH}/downloads/${FALLBACK_RELEASES.platforms.ios.fileName}`,
+          },
           windows: {
             ...FALLBACK_RELEASES.platforms.windows,
             url:
@@ -316,6 +367,7 @@ export function LandingDownloadPage() {
               date: data.date || nextMeta.date,
               platforms: {
                 android: mergePlatform('android'),
+                ios: mergePlatform('ios'),
                 windows: mergePlatform('windows'),
                 linux: mergePlatform('linux'),
               },
@@ -350,7 +402,7 @@ export function LandingDownloadPage() {
             }
             if (Array.isArray(ghData.assets)) {
               for (const asset of ghData.assets) {
-                for (const pid of ['android', 'windows', 'linux'] as PlatformId[]) {
+                for (const pid of ['android', 'ios', 'windows', 'linux'] as PlatformId[]) {
                   const plat = nextMeta.platforms[pid];
                   if (plat.variants.ai.fileName === asset.name) {
                     plat.variants.ai = {
@@ -531,7 +583,7 @@ export function LandingDownloadPage() {
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-xs text-[var(--text-muted)]">
                 <span>التكلفة: 0 دج</span>
                 <span>الخصوصية: تخزين محلي كامل</span>
-                <span>المنصات: Android · Windows · Linux</span>
+                <span>المنصات: Android · iOS (iPhone) · Windows · Linux</span>
               </div>
             </div>
 
@@ -651,8 +703,8 @@ export function LandingDownloadPage() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {(['android', 'windows', 'linux'] as PlatformId[]).map((pid) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+              {(['android', 'ios', 'windows', 'linux'] as PlatformId[]).map((pid) => {
                 const item = releases.platforms[pid];
                 const copy = PLATFORM_COPY[pid];
                 const isDetected = detectedOs === pid;
@@ -773,6 +825,27 @@ export function LandingDownloadPage() {
                   </article>
                 );
               })}
+            </div>
+
+            <div className="rounded-[14px] p-5 bg-[var(--bg-page)] border border-[var(--hairline)] space-y-3">
+              <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                <Smartphone size={17} strokeWidth={1.5} className="text-[var(--accent)]" />
+                <span>طرق تثبيت مصروفات على آيفون (iPhone / iPad) مجاناً (0 دج)</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-[var(--text-secondary)] leading-relaxed">
+                <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--hairline)] space-y-1">
+                  <div className="font-medium text-[var(--text-primary)]">1. ملف التثبيت المباشر (.mobileconfig)</div>
+                  <p>اضغط على تحميل iOS أعلاه من Safari، ثم افتح الإعدادات ← تم تنزيل ملف التعريف ← تثبيت ليظهر التطبيق بأيقونته المستقلة دون انتهاء صلاحية.</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--hairline)] space-y-1">
+                  <div className="font-medium text-[var(--text-primary)]">2. الإضافة للشاشة الرئيسية (PWA أوفلاين)</div>
+                  <p>افتح <bdi dir="ltr">/app/</bdi> في Safari واضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية» للعمل دون اتصال مع قفل PIN وFace ID.</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--hairline)] space-y-1">
+                  <div className="font-medium text-[var(--text-primary)]">3. ملف IPA غير موقّع (Sideloadly / AltStore)</div>
+                  <p>مشروع Xcode جاهز في <bdi dir="ltr">ios/</bdi> مع السكربت <bdi dir="ltr">scripts/build-ipa.mjs</bdi> لبناء ملف <bdi dir="ltr">.ipa</bdi> مجاني والتثبيت عبر AltStore أو SideStore أو Sideloadly.</p>
+                </div>
+              </div>
             </div>
           </div>
         </section>

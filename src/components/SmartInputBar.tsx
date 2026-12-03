@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { parseDarijaTransaction } from '@/lib/ai/darija-engine';
 import type { AIMode } from '@/lib/ai/ollama-provider';
-import { AI_ENABLED } from '@/lib/variant';
+import { AI_ENABLED, resolveRuntimeAiEnabled } from '@/lib/variant';
 import {
   getAiStatus,
   getSavedAiPrefs,
@@ -51,6 +51,7 @@ interface SmartInputBarProps {
   outings: Outing[];
   userRules: UserCategoryRule[];
   isOnline: boolean;
+  aiEnabled?: boolean;
   onSaveItems: (
     items: Array<{
       type: TransactionType;
@@ -81,8 +82,10 @@ export function SmartInputBar({
   outings,
   userRules,
   isOnline,
+  aiEnabled: aiEnabledProp,
   onSaveItems,
 }: SmartInputBarProps) {
+  const aiEnabled = aiEnabledProp ?? resolveRuntimeAiEnabled();
   const [text, setText] = useState('');
   const [parsing, setParsing] = useState(false);
   const [parseElapsedMs, setParseElapsedMs] = useState(0);
@@ -107,7 +110,7 @@ export function SmartInputBar({
   const [draftItems, setDraftItems] = useState<EditableParsedItem[]>([]);
 
   useEffect(() => {
-    if (!AI_ENABLED) return;
+    if (!aiEnabled) return;
     let active = true;
     const saved = getSavedAiPrefs();
     setAiMode(saved.mode);
