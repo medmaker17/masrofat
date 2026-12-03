@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { verifySameOrigin } from '@/lib/auth/csrf';
 import { requireUser } from '@/lib/auth/session';
 import {
   getBudgetsWithStats,
@@ -13,11 +14,15 @@ import {
 } from '@/lib/db';
 import { isValidIsoDate, isValidPositiveAmount, resolveDefaultWalletId } from '@/lib/db/mutations';
 
+const MAX_BACKUP_BODY_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_BACKUP_TRANSACTIONS = 25_000;
+
 function escapeCsvField(value: string): string {
-  if (/[",\n\r]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return value;
+  return safe;
 }
 
 export async function GET(request: NextRequest) {
@@ -104,13 +109,36 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const csrfError = verifySameOrigin(request);
+  if (csrfError) return csrfError;
+
   const auth = await requireUser();
   if (auth.errorResponse) return auth.errorResponse;
   const { user } = auth;
 
-  const body = await request.json().catch(() => null);
+  const rawText = await request.text().catch(() => '');
+  if (Buffer.byteLength(rawText, 'utf8') > MAX_BACKUP_BODY_BYTES) {
+    return NextResponse.json(
+      { error: 'حجم النسخة الاحتياطية يتجاوز الحد المسموح به (10 ميغابايت).' },
+      { status: 413 }
+    );
+  }
+
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = JSON.parse(rawText) as Record<string, unknown>;
+  } catch {
+    body = null;
+  }
   if (!body || typeof body !== 'object') {
     return NextResponse.json({ error: 'ملف النسخة الاحتياطية غير صالح.' }, { status: 400 });
+  }
+
+  if (Array.isArray(body.transactions) && body.transactions.length > MAX_BACKUP_TRANSACTIONS) {
+    return NextResponse.json(
+      { error: 'عدد المعاملات يتجاوز الحد الأقصى المسموح به (25,000 معاملة).' },
+      { status: 413 }
+    );
   }
 
   const db = getDb();

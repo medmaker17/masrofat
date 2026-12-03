@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { verifySameOrigin } from '@/lib/auth/csrf';
 import { requireUser } from '@/lib/auth/session';
 import { getDb } from '@/lib/db';
 import { validateAndInsertTransaction, type CreateTransactionInput } from '@/lib/db/mutations';
@@ -12,7 +13,12 @@ interface SyncResultItem {
   error?: string;
 }
 
+const MAX_SYNC_MUTATIONS = 500;
+
 export async function POST(request: NextRequest) {
+  const csrfError = verifySameOrigin(request);
+  if (csrfError) return csrfError;
+
   const auth = await requireUser();
   if (auth.errorResponse) return auth.errorResponse;
   const { user } = auth;
@@ -30,6 +36,13 @@ export async function POST(request: NextRequest) {
 
   if (mutations.length === 0) {
     return NextResponse.json({ results: [], syncedCount: 0, duplicateCount: 0 });
+  }
+
+  if (mutations.length > MAX_SYNC_MUTATIONS) {
+    return NextResponse.json(
+      { error: 'عدد التعديلات يتجاوز الحد الأقصى المسموح به (500 تعديل).' },
+      { status: 413 }
+    );
   }
 
   const db = getDb();
@@ -92,8 +105,20 @@ export async function POST(request: NextRequest) {
             vals.push(String(payload.description).trim());
           }
           if (payload.categoryId !== undefined) {
-            fields.push('category_id = ?');
-            vals.push(payload.categoryId ? String(payload.categoryId) : null);
+            if (payload.categoryId) {
+              const catId = String(payload.categoryId);
+              const validCat = db
+                .prepare('SELECT id FROM categories WHERE id = ? AND user_id = ?')
+                .get(catId, user.id);
+              if (!validCat) {
+                throw new Error('التصنيف المحدد غير صالح.');
+              }
+              fields.push('category_id = ?');
+              vals.push(catId);
+            } else {
+              fields.push('category_id = ?');
+              vals.push(null);
+            }
           }
           if (payload.date !== undefined) {
             fields.push('date = ?');

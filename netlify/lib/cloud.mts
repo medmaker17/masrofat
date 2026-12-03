@@ -68,6 +68,8 @@ export function getSyncStore() {
   return getStore({ name: 'masrofat-sync', consistency: 'strong' });
 }
 
+export const DEVICE_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
 function resolveAtRestKey(secretOverride?: string): Buffer | null {
   const raw = (secretOverride !== undefined ? secretOverride : process.env.SYNC_ENCRYPTION_KEY || '').trim();
   if (!raw) return null;
@@ -75,6 +77,10 @@ function resolveAtRestKey(secretOverride?: string): Buffer | null {
     return Buffer.from(raw, 'hex');
   }
   return crypto.createHash('sha256').update(raw, 'utf8').digest();
+}
+
+export function isServerEncryptionConfigured(): boolean {
+  return resolveAtRestKey() !== null;
 }
 
 export function encryptAtRest(data: unknown, secretOverride?: string): string | null {
@@ -204,8 +210,55 @@ export async function resolveOwner(req: Request): Promise<ResolvedOwner | null> 
         owner?: string;
         email?: string;
         name?: string;
+        label?: string;
+        createdAt?: string;
+        expiresAt?: string;
+        lastUsedAt?: string;
       } | null;
       if (device && device.owner) {
+        if (device.expiresAt) {
+          const expiresMs = new Date(device.expiresAt).getTime();
+          if (Number.isFinite(expiresMs) && expiresMs <= Date.now()) {
+            try {
+              await Promise.all([
+                store.delete(`devices/${tokenHash}`),
+                store.delete(`ownerdev/${device.owner}/${tokenHash}`),
+              ]);
+            } catch {
+              // non-fatal cleanup
+            }
+            return null;
+          }
+        }
+
+        const lastUsedMs = device.lastUsedAt ? new Date(device.lastUsedAt).getTime() : NaN;
+        if (!device.lastUsedAt || !Number.isFinite(lastUsedMs) || Date.now() - lastUsedMs > 60 * 60 * 1000) {
+          const nowIso = new Date().toISOString();
+          try {
+            const ownerDevKey = `ownerdev/${device.owner}/${tokenHash}`;
+            const existingOwnerDev = (await store.get(ownerDevKey, { type: 'json' })) as Record<
+              string,
+              unknown
+            > | null;
+            await Promise.all([
+              store.setJSON(`devices/${tokenHash}`, {
+                ...device,
+                lastUsedAt: nowIso,
+              }),
+              store.setJSON(ownerDevKey, {
+                id: tokenHash,
+                label: device.label || 'جهاز',
+                createdAt: device.createdAt || nowIso,
+                ...(device.expiresAt ? { expiresAt: device.expiresAt } : {}),
+                ...(existingOwnerDev || {}),
+                lastUsedAt: nowIso,
+              }),
+            ]);
+          } catch {
+            // non-fatal
+          }
+        }
+
         return {
           owner: device.owner,
           ownerType: 'device',

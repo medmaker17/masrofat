@@ -18,18 +18,40 @@ export default async function handler(req: Request): Promise<Response> {
 
   if (req.method === 'GET') {
     const { blobs } = await store.list({ prefix });
-    const devices: Array<{ id: string; label: string; createdAt: string }> = [];
+    const devices: Array<{
+      id: string;
+      label: string;
+      createdAt: string;
+      lastUsedAt?: string;
+      expiresAt?: string;
+    }> = [];
+    const nowMs = Date.now();
     for (const b of blobs) {
       const item = (await store.get(b.key, { type: 'json' })) as {
         id?: string;
         label?: string;
         createdAt?: string;
+        lastUsedAt?: string;
+        expiresAt?: string;
       } | null;
       if (item && item.id) {
+        if (item.expiresAt) {
+          const expMs = new Date(item.expiresAt).getTime();
+          if (Number.isFinite(expMs) && expMs <= nowMs) {
+            try {
+              await Promise.all([store.delete(b.key), store.delete(`devices/${item.id}`)]);
+            } catch {
+              // non-fatal cleanup
+            }
+            continue;
+          }
+        }
         devices.push({
           id: item.id,
           label: item.label || 'جهاز',
           createdAt: item.createdAt || '',
+          ...(item.lastUsedAt ? { lastUsedAt: item.lastUsedAt } : {}),
+          ...(item.expiresAt ? { expiresAt: item.expiresAt } : {}),
         });
       }
     }

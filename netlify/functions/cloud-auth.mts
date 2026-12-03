@@ -4,6 +4,7 @@ import { verifyEmailDomainHasMx } from '../../src/lib/auth/email-mx';
 import {
   checkCloudRateLimit,
   clearCloudRateLimit,
+  DEVICE_TOKEN_TTL_MS,
   getClientIp,
   getSyncStore,
   handleOptions,
@@ -44,18 +45,26 @@ export default async function handler(req: Request): Promise<Response> {
   const ip = getClientIp(req);
   const windowMs = 15 * 60 * 1000;
 
+  const emailKey = email ? `email:${sha256Hex(email)}` : '';
+
   if (body.action === 'signup') {
-    const rate = await checkCloudRateLimit('auth-signup', ip, 5, windowMs);
-    if (rate.blocked) {
+    const ipRate = await checkCloudRateLimit('auth-signup', ip, 5, windowMs);
+    const emailRate = emailKey
+      ? await checkCloudRateLimit('auth-signup', emailKey, 5, windowMs)
+      : { blocked: false };
+    if (ipRate.blocked || emailRate.blocked) {
       return jsonResponse(req, { error: 'تم تجاوز الحد المسموح به، حاول بعد قليل' }, 429);
     }
     await recordCloudRateLimit('auth-signup', ip, windowMs);
+    if (emailKey) {
+      await recordCloudRateLimit('auth-signup', emailKey, windowMs);
+    }
 
     if (name.length < 2) {
       return jsonResponse(req, { error: 'الاسم مطلوب (حرفان على الأقل).' }, 400);
     }
-    if (password.length < 6) {
-      return jsonResponse(req, { error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.' }, 400);
+    if (password.length < 8) {
+      return jsonResponse(req, { error: 'كلمة المرور يجب أن تكون 8 أحرف على الأقل.' }, 400);
     }
 
     const emailCheck = await verifyEmailDomainHasMx(email);
@@ -98,8 +107,11 @@ export default async function handler(req: Request): Promise<Response> {
   }
 
   if (body.action === 'login') {
-    const rate = await checkCloudRateLimit('auth-login', ip, 10, windowMs);
-    if (rate.blocked) {
+    const ipRate = await checkCloudRateLimit('auth-login', ip, 10, windowMs);
+    const emailRate = emailKey
+      ? await checkCloudRateLimit('auth-login', emailKey, 10, windowMs)
+      : { blocked: false };
+    if (ipRate.blocked || emailRate.blocked) {
       return jsonResponse(req, { error: 'تم تجاوز الحد المسموح به، حاول بعد قليل' }, 429);
     }
 
@@ -127,6 +139,9 @@ export default async function handler(req: Request): Promise<Response> {
 
     if (!tokenRes.ok || !tokenData.access_token) {
       await recordCloudRateLimit('auth-login', ip, windowMs);
+      if (emailKey) {
+        await recordCloudRateLimit('auth-login', emailKey, windowMs);
+      }
       const errMsg = (tokenData.error_description || tokenData.msg || '').toLowerCase();
       if (errMsg.includes('not confirmed') || errMsg.includes('confirm')) {
         return jsonResponse(
@@ -142,6 +157,9 @@ export default async function handler(req: Request): Promise<Response> {
     }
 
     await clearCloudRateLimit('auth-login', ip);
+    if (emailKey) {
+      await clearCloudRateLimit('auth-login', emailKey);
+    }
 
     const userRes = await fetch(`${SITE_URL}/.netlify/identity/user`, {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
@@ -168,6 +186,7 @@ export default async function handler(req: Request): Promise<Response> {
     const deviceToken = `mdt_${crypto.randomBytes(24).toString('hex')}`;
     const tokenHash = sha256Hex(deviceToken);
     const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + DEVICE_TOKEN_TTL_MS).toISOString();
     const label = (body.deviceLabel || 'جهاز مصروفات').trim().slice(0, 60);
 
     const store = getSyncStore();
@@ -177,11 +196,15 @@ export default async function handler(req: Request): Promise<Response> {
       name: displayName,
       label,
       createdAt,
+      lastUsedAt: createdAt,
+      expiresAt,
     });
     await store.setJSON(`ownerdev/${owner}/${tokenHash}`, {
       id: tokenHash,
       label,
       createdAt,
+      lastUsedAt: createdAt,
+      expiresAt,
     });
 
     return jsonResponse(req, {

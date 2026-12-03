@@ -1,4 +1,12 @@
-import { formatDZD } from '@/components/format';
+const pdfNumberFormatter = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+});
+
+function formatDZD(amount: number, opts?: { showPlus?: boolean }): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const sign = safe < 0 ? '-' : opts?.showPlus && safe > 0 ? '+' : '';
+  return `${sign}${pdfNumberFormatter.format(Math.abs(safe))} دج`;
+}
 
 function escapeHtml(raw: string): string {
   return String(raw)
@@ -105,17 +113,6 @@ export function openPrintableMonthlyReport(params: PrintableReportParams): void 
 </body>
 </html>`;
 
-  const popup = window.open('', '_blank', 'noopener,noreferrer,width=920,height=720');
-  if (popup) {
-    popup.document.open();
-    popup.document.write(html);
-    popup.document.close();
-    popup.focus();
-    setTimeout(() => popup.print(), 250);
-    return;
-  }
-
-  // Fallback hidden iframe if popup blocked
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.width = '0';

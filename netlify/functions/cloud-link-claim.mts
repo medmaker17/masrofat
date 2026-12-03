@@ -3,6 +3,7 @@ import type { Config } from '@netlify/functions';
 import {
   checkCloudRateLimit,
   clearCloudRateLimit,
+  DEVICE_TOKEN_TTL_MS,
   getClientIp,
   getSyncStore,
   handleOptions,
@@ -69,6 +70,7 @@ export default async function handler(req: Request): Promise<Response> {
   const deviceToken = `mdt_${crypto.randomBytes(32).toString('hex')}`;
   const tokenHash = sha256Hex(deviceToken);
   const createdAt = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + DEVICE_TOKEN_TTL_MS).toISOString();
 
   await store.setJSON(`devices/${tokenHash}`, {
     owner: pair.owner,
@@ -76,12 +78,16 @@ export default async function handler(req: Request): Promise<Response> {
     name: pair.name || '',
     label: deviceLabel,
     createdAt,
+    lastUsedAt: createdAt,
+    expiresAt,
   });
 
   await store.setJSON(`ownerdev/${pair.owner}/${tokenHash}`, {
     id: tokenHash,
     label: deviceLabel,
     createdAt,
+    lastUsedAt: createdAt,
+    expiresAt,
   });
 
   return jsonResponse(req, {

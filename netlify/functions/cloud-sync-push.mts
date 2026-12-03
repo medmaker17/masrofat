@@ -68,6 +68,9 @@ export default async function handler(req: Request): Promise<Response> {
       });
       return jsonResponse(req, { key });
     }
+    if (process.env.NETLIFY === 'true' || process.env.CONTEXT === 'production') {
+      return jsonResponse(req, { error: 'خادم المزامنة غير مهيأ للتشفير حالياً' }, 503);
+    }
   }
 
   await store.setJSON(key, {

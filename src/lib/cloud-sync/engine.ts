@@ -6,9 +6,15 @@ import {
   type CloudSyncConfig,
   type SyncRecord,
 } from '../local-runtime/vault';
+import { sealLocalSecret, unsealLocalSecret } from '../security/keystore';
 import { decryptSyncPayload, deriveChainKeys, encryptSyncPayload } from './chain';
 import { buildCloudUrl, CLOUD_URL } from './config';
 import { isBrowserOnline } from './connectivity';
+
+const ACCOUNT_E2EE_KEY = 'masrofat_acct_e2ee_v1';
+const ACCOUNT_E2EE_SALT = 'masrofat-acct-e2ee-v1';
+const ACCOUNT_E2EE_ITERATIONS = 210_000;
+let memoryAccountE2eeSealed: string | null = null;
 
 export interface CloudSyncResult {
   pulled: number;
@@ -20,6 +26,65 @@ export interface LinkedDeviceInfo {
   id: string;
   label: string;
   createdAt: string;
+  lastUsedAt?: string;
+  expiresAt?: string;
+}
+
+export async function setAccountE2eePassphrase(passphrase: string | null): Promise<void> {
+  const trimmed = passphrase?.trim() || '';
+  if (!trimmed) {
+    memoryAccountE2eeSealed = null;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(ACCOUNT_E2EE_KEY);
+    }
+    return;
+  }
+  const sealed = (await sealLocalSecret(trimmed)) || trimmed;
+  memoryAccountE2eeSealed = sealed;
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(ACCOUNT_E2EE_KEY, sealed);
+  }
+}
+
+export function hasAccountE2eePassphrase(): boolean {
+  if (typeof localStorage !== 'undefined') {
+    return Boolean(localStorage.getItem(ACCOUNT_E2EE_KEY));
+  }
+  return Boolean(memoryAccountE2eeSealed);
+}
+
+async function getAccountE2eePassphrase(): Promise<string | null> {
+  const raw =
+    typeof localStorage !== 'undefined'
+      ? localStorage.getItem(ACCOUNT_E2EE_KEY)
+      : memoryAccountE2eeSealed;
+  if (!raw) return null;
+  const unsealed = await unsealLocalSecret(raw);
+  return unsealed || null;
+}
+
+async function deriveAccountE2eeKey(passphrase: string): Promise<CryptoKey> {
+  const subtle = globalThis.crypto.subtle;
+  const enc = new TextEncoder();
+  const baseKey = await subtle.importKey(
+    'raw',
+    enc.encode(passphrase) as BufferSource,
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(ACCOUNT_E2EE_SALT) as BufferSource,
+      iterations: ACCOUNT_E2EE_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
 }
 
 let activeSyncPromise: Promise<CloudSyncResult> | null = null;
@@ -37,8 +102,11 @@ async function getAuthHeaders(cfg: CloudSyncConfig): Promise<{
     };
   }
   if (cfg.mode === 'account' && cfg.deviceToken) {
+    const passphrase = await getAccountE2eePassphrase();
+    const encKey = passphrase ? await deriveAccountE2eeKey(passphrase) : undefined;
     return {
       headers: { Authorization: `Bearer ${cfg.deviceToken}` },
+      encKey,
     };
   }
   return { headers: {} };
@@ -125,7 +193,7 @@ export async function syncNow(): Promise<CloudSyncResult> {
     let pushed = 0;
 
     if (toPush.length > 0) {
-      const encrypted = cfg.mode === 'chain' && Boolean(encKey);
+      const encrypted = Boolean(encKey) && (cfg.mode === 'chain' || cfg.mode === 'account');
       const payload = encrypted && encKey ? await encryptSyncPayload(toPush, encKey) : toPush;
       const pushRes = await cloudFetch(
         '/cloud/sync/push',
