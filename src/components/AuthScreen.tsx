@@ -3,10 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  CloudOff,
   KeyRound,
   LogIn,
   MailCheck,
   Moon,
+  RefreshCw,
   ShieldCheck,
   Sun,
   UserRound,
@@ -15,6 +17,11 @@ import {
 import { validateEmailSyntaxAndDomain } from '@/lib/auth/email-validation';
 import { normalizeSyncPhrase, validateSyncPhrase } from '@/lib/cloud-sync/chain';
 import { CLOUD_URL, isCloudOrigin, isCloudSyncConfigured } from '@/lib/cloud-sync/config';
+import {
+  isBrowserOnline,
+  probeCloudReachable,
+  subscribeOnlineStatus,
+} from '@/lib/cloud-sync/connectivity';
 import {
   claimLinkCode,
   cloudAuthLogin,
@@ -42,6 +49,8 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
   const [standalone, setStandalone] = useState(false);
   const [onCloud, setOnCloud] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => isBrowserOnline());
+  const [checkingConnection, setCheckingConnection] = useState(false);
   const [showCodeForm, setShowCodeForm] = useState(false);
   const [linkCode, setLinkCode] = useState('');
   const [showChainForm, setShowChainForm] = useState(false);
@@ -53,15 +62,70 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
     const cloud = isCloudOrigin();
     setStandalone(st);
     setOnCloud(cloud);
-    if (cloud && isCloudSyncConfigured()) {
-      getIdentitySettings()
-        .then((s) => setGoogleEnabled(Boolean(s?.providers?.google ?? s?.external?.google)))
-        .catch(() => undefined);
+    const currentOnline = isBrowserOnline();
+    setIsOnline(currentOnline);
+
+    let active = true;
+    const loadGoogleSettings = () => {
+      if (cloud && isCloudSyncConfigured() && isBrowserOnline()) {
+        getIdentitySettings()
+          .then((s) => {
+            if (active) setGoogleEnabled(Boolean(s?.providers?.google ?? s?.external?.google));
+          })
+          .catch(() => undefined);
+      }
+    };
+
+    if (currentOnline) {
+      loadGoogleSettings();
+      if ((st || cloud) && isCloudSyncConfigured()) {
+        probeCloudReachable().then((reachable) => {
+          if (active && !reachable) {
+            setIsOnline(false);
+          }
+        });
+      }
     }
+
+    const unsubscribe = subscribeOnlineStatus((online) => {
+      if (!active) return;
+      setIsOnline(online);
+      setError(null);
+      if (online) {
+        loadGoogleSettings();
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
+
+  async function handleRecheckConnection() {
+    setError(null);
+    setCheckingConnection(true);
+    try {
+      const reachable = await probeCloudReachable();
+      setIsOnline(reachable);
+      if (!reachable) {
+        setError('لا يزال الجهاز دون اتصال بالإنترنت');
+      } else if (onCloud && isCloudSyncConfigured()) {
+        getIdentitySettings()
+          .then((s) => setGoogleEnabled(Boolean(s?.providers?.google ?? s?.external?.google)))
+          .catch(() => undefined);
+      }
+    } finally {
+      setCheckingConnection(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!isOnline || !isBrowserOnline()) {
+      setError('لا يوجد اتصال بالإنترنت — تسجيل الدخول بحساب جوجل أو البريد غير متاح دون اتصال، يمكنك الدخول كضيف فقط');
+      return;
+    }
     setError(null);
     setLoading(true);
 
@@ -151,6 +215,10 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
   }
 
   function handleGoogleClick() {
+    if (!isOnline || !isBrowserOnline()) {
+      setError('لا يوجد اتصال بالإنترنت — تسجيل الدخول بحساب جوجل أو البريد غير متاح دون اتصال، يمكنك الدخول كضيف فقط');
+      return;
+    }
     if (onCloud) {
       identityOAuthGoogle();
       return;
@@ -161,6 +229,10 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
 
   async function handleClaimCodeSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!isOnline || !isBrowserOnline()) {
+      setError('لا يوجد اتصال بالإنترنت — تسجيل الدخول بحساب جوجل أو البريد غير متاح دون اتصال، يمكنك الدخول كضيف فقط');
+      return;
+    }
     setError(null);
     const cleaned = linkCode.trim().toUpperCase();
     if (cleaned.length < 6) {
@@ -193,6 +265,10 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
 
   async function handleChainSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!isOnline || !isBrowserOnline()) {
+      setError('لا يوجد اتصال بالإنترنت — تسجيل الدخول بحساب جوجل أو البريد غير متاح دون اتصال، يمكنك الدخول كضيف فقط');
+      return;
+    }
     setError(null);
     const cleaned = normalizeSyncPhrase(chainPhrase);
     if (!validateSyncPhrase(cleaned)) {
@@ -254,7 +330,58 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
 
       <main className="w-full max-w-md mx-auto my-12">
         <div className="ledger-card rounded-2xl p-6 sm:p-8">
-          <div className="mb-6">
+          {!isOnline ? (
+            <div className="space-y-5">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[var(--warning-soft)] text-[var(--warning)] flex items-center justify-center shrink-0">
+                  <CloudOff size={18} strokeWidth={1.5} />
+                </div>
+                <div>
+                  <h1 className="text-xl font-medium text-[var(--text-primary)] mb-1">
+                    وضع عدم الاتصال
+                  </h1>
+                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                    لا يوجد اتصال بالإنترنت حالياً. تم إيقاف تسجيل الدخول عبر جوجل والبريد الإلكتروني والمزامنة السحابية مؤقتاً. يمكنك المتابعة كضيف فقط، وتُحفظ بياناتك محلياً على هذا الجهاز.
+                  </p>
+                </div>
+              </div>
+
+              {error && (
+                <div className="p-3 rounded-lg bg-[var(--negative-soft)] text-[var(--negative)] text-sm">
+                  {error}
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleGuestLogin}
+                  className="ledger-btn-primary w-full h-11 rounded-lg text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  <UserRound size={18} strokeWidth={1.5} />
+                  <span>{loading ? 'جاري الدخول' : 'الدخول كضيف (وضع عدم الاتصال)'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={checkingConnection}
+                  onClick={handleRecheckConnection}
+                  className="ledger-btn-secondary w-full h-10 rounded-lg text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  <RefreshCw size={16} strokeWidth={1.5} className={checkingConnection ? 'animate-spin' : ''} />
+                  <span>{checkingConnection ? 'جاري فحص الاتصال' : 'إعادة فحص الاتصال'}</span>
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-[var(--hairline)] flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                <ShieldCheck size={16} strokeWidth={1.5} className="text-[var(--accent)] shrink-0" />
+                <span>تخزين محلي آمن على الجهاز</span>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="mb-6">
             <h1 className="text-2xl font-medium text-[var(--text-primary)] mb-1">
               {mode === 'login' ? 'تسجيل الدخول' : 'إنشاء حساب جديد'}
             </h1>
@@ -494,6 +621,8 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
               <ShieldCheck size={16} strokeWidth={1.5} className="text-[var(--accent)] shrink-0" />
               <span>تخزين محلي آمن على الجهاز</span>
             </div>
+          )}
+            </>
           )}
         </div>
       </main>

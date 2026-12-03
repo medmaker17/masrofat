@@ -18,6 +18,18 @@ import {
   resetLocalVaultForTests,
 } from '../src/lib/local-runtime/vault';
 import { validateEmailSyntaxAndDomain } from '../src/lib/auth/email-validation';
+import {
+  corsHeaders,
+  decryptAtRest,
+  encryptAtRest,
+  isAllowedCorsOrigin,
+} from '../netlify/lib/cloud.mjs';
+import {
+  cancelScheduledCloudSync,
+  scheduleCloudSync,
+  syncNow,
+} from '../src/lib/cloud-sync/engine';
+import { localSetSyncConfig } from '../src/lib/local-runtime/vault';
 
 describe('cloud-sync chain & vault LWW', () => {
   beforeEach(async () => {
@@ -175,5 +187,83 @@ describe('cloud-sync chain & vault LWW', () => {
 
     const bootAfter = await localGetBootstrap();
     expect(bootAfter?.transactions.some((t) => t.description === 'قهوة الضيف')).toBe(true);
+  });
+
+  it('restricts CORS origins strictly and never allows wildcard netlify subdomains', () => {
+    expect(isAllowedCorsOrigin('https://masrofat-dz.netlify.app')).toBe(true);
+    expect(isAllowedCorsOrigin('https://masrofat-admin-dz.netlify.app')).toBe(true);
+    expect(isAllowedCorsOrigin('https://medmaker17.github.io')).toBe(true);
+    expect(isAllowedCorsOrigin('masrofat://app')).toBe(true);
+    expect(isAllowedCorsOrigin('capacitor://localhost')).toBe(true);
+    expect(isAllowedCorsOrigin('https://deploy-preview-42--masrofat-dz.netlify.app')).toBe(true);
+    expect(isAllowedCorsOrigin('http://localhost:3000')).toBe(true);
+
+    expect(isAllowedCorsOrigin('https://evil.netlify.app')).toBe(false);
+    expect(isAllowedCorsOrigin('https://masrofat-dz.netlify.app.evil.com')).toBe(false);
+    expect(isAllowedCorsOrigin('https://attacker.org')).toBe(false);
+    expect(isAllowedCorsOrigin('')).toBe(false);
+
+    const evilHeaders = corsHeaders(
+      new Request('https://masrofat-dz.netlify.app/cloud/health', {
+        headers: { origin: 'https://evil.netlify.app' },
+      })
+    );
+    expect(evilHeaders['Access-Control-Allow-Origin']).toBeUndefined();
+    expect(evilHeaders['Access-Control-Allow-Credentials']).toBeUndefined();
+
+    const noOriginHeaders = corsHeaders(
+      new Request('https://masrofat-dz.netlify.app/cloud/health')
+    );
+    expect(noOriginHeaders['Access-Control-Allow-Origin']).toBeUndefined();
+
+    const goodHeaders = corsHeaders(
+      new Request('https://masrofat-dz.netlify.app/cloud/health', {
+        headers: { origin: 'https://masrofat-dz.netlify.app' },
+      })
+    );
+    expect(goodHeaders['Access-Control-Allow-Origin']).toBe('https://masrofat-dz.netlify.app');
+    expect(goodHeaders['Access-Control-Allow-Credentials']).toBe('true');
+  });
+
+  it('encrypts and decrypts at-rest payloads with AES-256-GCM and rejects tampering', () => {
+    const key = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    expect(encryptAtRest([{ id: '1' }], '')).toBeNull();
+
+    const sample = [{ id: 'tx-99', amount: 1200, description: 'قهوة' }];
+    const sealed = encryptAtRest(sample, key);
+    expect(typeof sealed).toBe('string');
+    expect(sealed).not.toContain('قهوة');
+    expect(decryptAtRest(sealed!, key)).toEqual(sample);
+
+    const parts = sealed!.split('.');
+    parts[3] = `${parts[3].slice(0, -2)}AA`;
+    expect(() => decryptAtRest(parts.join('.'), key)).toThrow();
+  });
+
+  it('short-circuits cloud sync with zero fetch calls when offline', async () => {
+    await localSetSyncConfig({ mode: 'account', deviceToken: 'mdt_' + 'a'.repeat(40) });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const originalNav = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { onLine: false },
+      configurable: true,
+    });
+    try {
+      const res = await syncNow();
+      expect(res.pulled).toBe(0);
+      expect(res.pushed).toBe(0);
+      expect(res.error).toContain('دون اتصال');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      scheduleCloudSync();
+      cancelScheduledCloudSync();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: originalNav,
+        configurable: true,
+      });
+      fetchSpy.mockRestore();
+    }
   });
 });

@@ -5,8 +5,9 @@ import { registerOnlineSyncListener } from '@/lib/offline/sync-queue';
 import { AI_ENABLED } from '@/lib/variant';
 import { normalizeSyncPhrase, validateSyncPhrase } from '@/lib/cloud-sync/chain';
 import { isCloudOrigin, isCloudSyncConfigured } from '@/lib/cloud-sync/config';
-import { scheduleCloudSync, syncNow } from '@/lib/cloud-sync/engine';
-import { getIdentityUser, handleIdentityCallback } from '@/lib/cloud-sync/identity';
+import { isBrowserOnline } from '@/lib/cloud-sync/connectivity';
+import { cancelScheduledCloudSync, scheduleCloudSync, syncNow } from '@/lib/cloud-sync/engine';
+import { getIdentityUser, handleIdentityCallback, identityLogout } from '@/lib/cloud-sync/identity';
 import {
   localGetSyncConfig,
   localLoginExternal,
@@ -122,7 +123,7 @@ export function MasrofatApp() {
   }, []);
 
   const handleSyncNow = useCallback(async () => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!isBrowserOnline()) return;
     if (isStandaloneMode()) {
       if (!isCloudSyncConfigured()) return;
       const cfg = await localGetSyncConfig();
@@ -151,7 +152,7 @@ export function MasrofatApp() {
   }, [loadBootstrap]);
 
   const triggerCloudSyncAfterMutation = useCallback(() => {
-    if (!isStandaloneMode() || !isCloudSyncConfigured()) return;
+    if (!isStandaloneMode() || !isCloudSyncConfigured() || !isBrowserOnline()) return;
     scheduleCloudSync((res) => {
       setCloudSyncLabel(res.error ? 'تعذرت المزامنة' : 'متزامن');
       if (res.pulled > 0) {
@@ -165,13 +166,23 @@ export function MasrofatApp() {
     if (currentTheme === 'dark' || currentTheme === 'light') {
       setTheme(currentTheme);
     }
-    setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+    const onlineNow = isBrowserOnline();
+    setIsOnline(onlineNow);
+    if (!onlineNow) {
+      setCloudSyncLabel('السحابة متوقفة');
+    }
 
     const onOnline = () => {
       setIsOnline(true);
+      setCloudSyncLabel(undefined);
       handleSyncNow();
     };
-    const onOffline = () => setIsOnline(false);
+    const onOffline = () => {
+      cancelScheduledCloudSync();
+      setIsOnline(false);
+      setIsSyncing(false);
+      setCloudSyncLabel('السحابة متوقفة');
+    };
 
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -183,7 +194,7 @@ export function MasrofatApp() {
 
     let active = true;
     (async () => {
-      if (isCloudOrigin() && isCloudSyncConfigured()) {
+      if (isCloudOrigin() && isCloudSyncConfigured() && isBrowserOnline()) {
         const cb = await handleIdentityCallback().catch(() => ({ user: null }));
         const idUser = cb.user || (await getIdentityUser().catch(() => null));
         if (active && idUser) {
@@ -220,7 +231,7 @@ export function MasrofatApp() {
       if (!active) return;
       await refreshPendingCount();
       await loadBootstrap();
-      if (isStandaloneMode() && isCloudSyncConfigured()) {
+      if (isStandaloneMode() && isCloudSyncConfigured() && isBrowserOnline()) {
         const cfg = await localGetSyncConfig();
         if (cfg.mode !== 'off') {
           setCloudSyncLabel('متزامن');
@@ -236,7 +247,7 @@ export function MasrofatApp() {
       if (
         isStandaloneMode() &&
         isCloudSyncConfigured() &&
-        (typeof navigator === 'undefined' || navigator.onLine)
+        isBrowserOnline()
       ) {
         localGetSyncConfig().then((cfg) => {
           if (cfg.mode !== 'off') {
@@ -272,7 +283,20 @@ export function MasrofatApp() {
   }
 
   async function handleLogout() {
+    cancelScheduledCloudSync();
+    await localSetSyncConfig({
+      mode: 'off',
+      chainPhrase: undefined,
+      deviceToken: undefined,
+      accountEmail: undefined,
+      cursor: undefined,
+      lastPushAt: undefined,
+    }).catch(() => undefined);
+    if (isCloudOrigin() && isBrowserOnline()) {
+      await identityLogout().catch(() => undefined);
+    }
     await logoutUser();
+    setCloudSyncLabel(undefined);
     setUser(null);
     setTransactions([]);
     setWallets([]);

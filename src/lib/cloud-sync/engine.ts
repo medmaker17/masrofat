@@ -8,6 +8,7 @@ import {
 } from '../local-runtime/vault';
 import { decryptSyncPayload, deriveChainKeys, encryptSyncPayload } from './chain';
 import { buildCloudUrl, CLOUD_URL } from './config';
+import { isBrowserOnline } from './connectivity';
 
 export interface CloudSyncResult {
   pulled: number;
@@ -48,6 +49,9 @@ export async function cloudFetch(
   init: RequestInit = {},
   cfgOverride?: CloudSyncConfig
 ): Promise<Response> {
+  if (!isBrowserOnline()) {
+    throw new Error('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+  }
   const cfg = cfgOverride || (await localGetSyncConfig());
   const { headers: authHeaders } = await getAuthHeaders(cfg);
   const url = buildCloudUrl(path);
@@ -65,15 +69,15 @@ export async function syncNow(): Promise<CloudSyncResult> {
   if (activeSyncPromise) return activeSyncPromise;
 
   activeSyncPromise = (async () => {
+    if (!isBrowserOnline()) {
+      return { pulled: 0, pushed: 0, error: 'دون اتصال بالإنترنت' };
+    }
     const cfg = await localGetSyncConfig();
     if (!CLOUD_URL && typeof window !== 'undefined' && window.location.protocol === 'masrofat:') {
       return { pulled: 0, pushed: 0 };
     }
     if (cfg.mode === 'off') {
       return { pulled: 0, pushed: 0 };
-    }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      return { pulled: 0, pushed: 0, error: 'دون اتصال بالإنترنت' };
     }
 
     const { encKey } = await getAuthHeaders(cfg);
@@ -154,12 +158,24 @@ export async function syncNow(): Promise<CloudSyncResult> {
   }
 }
 
+export function cancelScheduledCloudSync(): void {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+}
+
 export function scheduleCloudSync(onPulled?: (res: CloudSyncResult) => void): void {
+  if (!isBrowserOnline()) {
+    cancelScheduledCloudSync();
+    return;
+  }
   if (debounceTimer) {
     clearTimeout(debounceTimer);
   }
   debounceTimer = setTimeout(() => {
     debounceTimer = null;
+    if (!isBrowserOnline()) return;
     syncNow()
       .then((res) => {
         if (res.pulled > 0 && onPulled) {
@@ -175,6 +191,9 @@ export async function claimLinkCode(code: string, deviceLabel: string): Promise<
   email: string;
   name: string;
 }> {
+  if (!isBrowserOnline()) {
+    throw new Error('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+  }
   const res = await fetch(buildCloudUrl('/cloud/link/claim'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -188,6 +207,9 @@ export async function claimLinkCode(code: string, deviceLabel: string): Promise<
 }
 
 export async function createLinkCode(): Promise<{ code: string; expiresAt: string }> {
+  if (!isBrowserOnline()) {
+    throw new Error('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+  }
   const res = await cloudFetch('/cloud/link/create', { method: 'POST' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -197,6 +219,9 @@ export async function createLinkCode(): Promise<{ code: string; expiresAt: strin
 }
 
 export async function listLinkedDevices(): Promise<LinkedDeviceInfo[]> {
+  if (!isBrowserOnline()) {
+    throw new Error('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+  }
   const res = await cloudFetch('/cloud/devices', { method: 'GET' });
   if (!res.ok) return [];
   const data = (await res.json().catch(() => ({}))) as { devices?: LinkedDeviceInfo[] };
@@ -204,6 +229,9 @@ export async function listLinkedDevices(): Promise<LinkedDeviceInfo[]> {
 }
 
 export async function revokeLinkedDevice(id: string): Promise<void> {
+  if (!isBrowserOnline()) {
+    throw new Error('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+  }
   const res = await cloudFetch(`/cloud/devices?id=${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
@@ -217,6 +245,9 @@ export async function cloudAuthSignup(params: {
   email: string;
   password: string;
 }): Promise<{ ok: boolean; needsConfirmation: boolean; email: string }> {
+  if (!isBrowserOnline()) {
+    throw new Error('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+  }
   const res = await fetch(buildCloudUrl('/cloud/auth'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -246,6 +277,9 @@ export async function cloudAuthLogin(params: {
   user: { id: string; email: string; name: string };
   deviceToken: string;
 }> {
+  if (!isBrowserOnline()) {
+    throw new Error('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+  }
   const res = await fetch(buildCloudUrl('/cloud/auth'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

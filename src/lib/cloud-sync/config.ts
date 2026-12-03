@@ -1,4 +1,10 @@
-export const CLOUD_URL = (process.env.NEXT_PUBLIC_CLOUD_URL || '').replace(/\/+$/, '');
+export const DEFAULT_CLOUD_URL = 'https://masrofat-dz.netlify.app';
+
+export const CLOUD_URL = (
+  process.env.NEXT_PUBLIC_CLOUD_URL !== undefined
+    ? process.env.NEXT_PUBLIC_CLOUD_URL
+    : DEFAULT_CLOUD_URL
+).replace(/\/+$/, '');
 
 export function isCloudSyncConfigured(): boolean {
   return Boolean(CLOUD_URL);

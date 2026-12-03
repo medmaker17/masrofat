@@ -61,6 +61,9 @@ export async function loadEmbeddedModel(
     if (!bundled && !allowRemoteDownload) {
       throw new Error('النموذج المدمج غير موجود محلياً');
     }
+    if (!bundled && allowRemoteDownload && typeof navigator !== 'undefined' && !navigator.onLine) {
+      throw new Error('يتطلب تحميل النموذج اتصالاً بالإنترنت');
+    }
 
     if (!wllamaInstance) {
       wllamaInstance = new Wllama(

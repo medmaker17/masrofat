@@ -7,8 +7,15 @@ import type { User } from '@/types';
 export const SESSION_COOKIE_NAME = 'masrofat_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 
+let ephemeralProcessSecret: string | null = null;
+
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET || 'masrofat-dev-fallback-secret-change-in-env';
+  const configured = (process.env.SESSION_SECRET || '').trim();
+  if (configured) return configured;
+  if (!ephemeralProcessSecret) {
+    ephemeralProcessSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralProcessSecret;
 }
 
 export function hashPassword(password: string): string {

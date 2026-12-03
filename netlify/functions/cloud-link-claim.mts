@@ -1,6 +1,15 @@
 import crypto from 'node:crypto';
 import type { Config } from '@netlify/functions';
-import { getSyncStore, handleOptions, jsonResponse, sha256Hex } from '../lib/cloud.mts';
+import {
+  checkCloudRateLimit,
+  clearCloudRateLimit,
+  getClientIp,
+  getSyncStore,
+  handleOptions,
+  jsonResponse,
+  recordCloudRateLimit,
+  sha256Hex,
+} from '../lib/cloud.mts';
 
 export const config: Config = {
   path: '/cloud/link/claim',
@@ -10,6 +19,13 @@ export default async function handler(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return handleOptions(req);
   if (req.method !== 'POST') {
     return jsonResponse(req, { error: 'Method not allowed' }, 405);
+  }
+
+  const ip = getClientIp(req);
+  const windowMs = 15 * 60 * 1000;
+  const rate = await checkCloudRateLimit('link-claim', ip, 10, windowMs);
+  if (rate.blocked) {
+    return jsonResponse(req, { error: 'تم تجاوز الحد المسموح به، حاول بعد قليل' }, 429);
   }
 
   let body: { code?: string; deviceLabel?: string } | null = null;
@@ -23,6 +39,7 @@ export default async function handler(req: Request): Promise<Response> {
   const deviceLabel = (body?.deviceLabel || 'جهاز مصروفات').trim().slice(0, 64);
 
   if (code.length !== 8) {
+    await recordCloudRateLimit('link-claim', ip, windowMs);
     return jsonResponse(req, { error: 'رمز الربط غير صالح' }, 400);
   }
 
@@ -36,14 +53,18 @@ export default async function handler(req: Request): Promise<Response> {
   } | null;
 
   if (!pair || !pair.owner || !pair.expiresAt) {
+    await recordCloudRateLimit('link-claim', ip, windowMs);
     return jsonResponse(req, { error: 'رمز الربط غير موجود أو مستخدم مسبقاً' }, 404);
   }
 
   await store.delete(pairKey);
 
   if (new Date(pair.expiresAt).getTime() < Date.now()) {
+    await recordCloudRateLimit('link-claim', ip, windowMs);
     return jsonResponse(req, { error: 'انتهت صلاحية رمز الربط' }, 410);
   }
+
+  await clearCloudRateLimit('link-claim', ip);
 
   const deviceToken = `mdt_${crypto.randomBytes(32).toString('hex')}`;
   const tokenHash = sha256Hex(deviceToken);

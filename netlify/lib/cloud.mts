@@ -4,6 +4,7 @@ import { getUser } from '@netlify/identity';
 
 const ALLOWED_ORIGIN_SET = new Set([
   'https://masrofat-dz.netlify.app',
+  'https://masrofat-admin-dz.netlify.app',
   'https://medmaker17.github.io',
   'capacitor://localhost',
   'https://localhost',
@@ -11,27 +12,36 @@ const ALLOWED_ORIGIN_SET = new Set([
   'masrofat://app',
 ]);
 
-export function getCorsOrigin(req: Request): string {
+const DEPLOY_PREVIEW_RE = /^https:\/\/[a-z0-9-]+--masrofat-dz\.netlify\.app$/;
+const LOCALHOST_PORT_RE = /^http:\/\/(localhost|127\.0\.0\.1):\d{1,5}$/;
+
+export function isAllowedCorsOrigin(origin: string): boolean {
+  const clean = (origin || '').trim();
+  if (!clean) return false;
+  if (ALLOWED_ORIGIN_SET.has(clean)) return true;
+  if (LOCALHOST_PORT_RE.test(clean)) return true;
+  if (DEPLOY_PREVIEW_RE.test(clean)) return true;
+  return false;
+}
+
+export function getCorsOrigin(req: Request): string | null {
   const origin = (req.headers.get('origin') || '').trim();
-  if (!origin) return '*';
-  if (ALLOWED_ORIGIN_SET.has(origin)) return origin;
-  if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
-    return origin;
-  }
-  if (origin.endsWith('.netlify.app')) {
-    return origin;
-  }
-  return 'https://masrofat-dz.netlify.app';
+  if (!origin) return null;
+  return isAllowedCorsOrigin(origin) ? origin : null;
 }
 
 export function corsHeaders(req: Request): Record<string, string> {
-  return {
-    'Access-Control-Allow-Origin': getCorsOrigin(req),
+  const allowedOrigin = getCorsOrigin(req);
+  const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sync-Chain',
-    'Access-Control-Allow-Credentials': 'true',
     Vary: 'Origin',
   };
+  if (allowedOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedOrigin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+  return headers;
 }
 
 export function handleOptions(req: Request): Response {
@@ -43,6 +53,8 @@ export function jsonResponse(req: Request, body: unknown, status = 200): Respons
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
       ...corsHeaders(req),
     },
   });
@@ -54,6 +66,116 @@ export function sha256Hex(input: string): string {
 
 export function getSyncStore() {
   return getStore({ name: 'masrofat-sync', consistency: 'strong' });
+}
+
+function resolveAtRestKey(secretOverride?: string): Buffer | null {
+  const raw = (secretOverride !== undefined ? secretOverride : process.env.SYNC_ENCRYPTION_KEY || '').trim();
+  if (!raw) return null;
+  if (/^[a-f0-9]{64}$/i.test(raw)) {
+    return Buffer.from(raw, 'hex');
+  }
+  return crypto.createHash('sha256').update(raw, 'utf8').digest();
+}
+
+export function encryptAtRest(data: unknown, secretOverride?: string): string | null {
+  const key = resolveAtRestKey(secretOverride);
+  if (!key) return null;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = Buffer.from(JSON.stringify(data), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+export function decryptAtRest(sealed: string, secretOverride?: string): unknown {
+  const key = resolveAtRestKey(secretOverride);
+  if (!key) {
+    throw new Error('SYNC_ENCRYPTION_KEY is not configured');
+  }
+  const parts = sealed.split('.');
+  if (parts.length !== 4 || parts[0] !== 'v1') {
+    throw new Error('Invalid sealed payload format');
+  }
+  const iv = Buffer.from(parts[1], 'base64url');
+  const tag = Buffer.from(parts[2], 'base64url');
+  const ciphertext = Buffer.from(parts[3], 'base64url');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return JSON.parse(decrypted.toString('utf8'));
+}
+
+export function getClientIp(req: Request): string {
+  return (
+    req.headers.get('x-nf-client-connection-ip') ||
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    'unknown'
+  );
+}
+
+export async function checkCloudRateLimit(
+  bucket: string,
+  ip: string,
+  maxAttempts: number,
+  windowMs: number
+): Promise<{ blocked: boolean; retryAfterSec?: number }> {
+  try {
+    const store = getSyncStore();
+    const key = `ratelimit/${bucket}/${sha256Hex(ip)}`;
+    const rec = (await store.get(key, { type: 'json' })) as {
+      count?: number;
+      firstFailAt?: number;
+    } | null;
+    if (!rec || !rec.firstFailAt) return { blocked: false };
+    const elapsed = Date.now() - rec.firstFailAt;
+    if (elapsed > windowMs) {
+      await store.delete(key);
+      return { blocked: false };
+    }
+    if ((rec.count || 0) >= maxAttempts) {
+      return {
+        blocked: true,
+        retryAfterSec: Math.max(1, Math.ceil((windowMs - elapsed) / 1000)),
+      };
+    }
+    return { blocked: false };
+  } catch {
+    return { blocked: false };
+  }
+}
+
+export async function recordCloudRateLimit(
+  bucket: string,
+  ip: string,
+  windowMs: number
+): Promise<void> {
+  try {
+    const store = getSyncStore();
+    const key = `ratelimit/${bucket}/${sha256Hex(ip)}`;
+    const rec = (await store.get(key, { type: 'json' })) as {
+      count?: number;
+      firstFailAt?: number;
+    } | null;
+    const now = Date.now();
+    if (!rec || !rec.firstFailAt || now - rec.firstFailAt > windowMs) {
+      await store.setJSON(key, { count: 1, firstFailAt: now });
+    } else {
+      await store.setJSON(key, { count: (rec.count || 0) + 1, firstFailAt: rec.firstFailAt });
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function clearCloudRateLimit(bucket: string, ip: string): Promise<void> {
+  try {
+    const store = getSyncStore();
+    const key = `ratelimit/${bucket}/${sha256Hex(ip)}`;
+    await store.delete(key);
+  } catch {
+    // non-fatal
+  }
 }
 
 export interface ResolvedOwner {

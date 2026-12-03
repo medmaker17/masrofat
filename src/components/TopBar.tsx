@@ -115,16 +115,16 @@ export function TopBar({
                 {pendingCount} معلق
               </span>
             )}
-            {cloudSyncLabel && (
+            {(!isOnline || cloudSyncLabel) && (
               <span className="hidden lg:inline text-[11px] text-[var(--text-muted)] px-1.5 py-0.5 rounded bg-[var(--bg-raised)]">
-                {cloudSyncLabel}
+                {!isOnline ? 'السحابة متوقفة' : cloudSyncLabel}
               </span>
             )}
             <button
               type="button"
               onClick={onSyncNow}
               disabled={!isOnline || isSyncing}
-              title="مزامنة الآن"
+              title={isOnline ? 'مزامنة الآن' : 'السحابة متوقفة دون اتصال'}
               className="ms-1 p-1 rounded hover:bg-[var(--bg-raised)] text-[var(--text-secondary)] disabled:opacity-40 transition-colors"
             >
               <RefreshCw

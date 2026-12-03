@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import type { Config } from '@netlify/functions';
-import { getSyncStore, handleOptions, jsonResponse, resolveOwner } from '../lib/cloud.mts';
+import {
+  encryptAtRest,
+  getSyncStore,
+  handleOptions,
+  jsonResponse,
+  resolveOwner,
+} from '../lib/cloud.mts';
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -40,6 +46,19 @@ export default async function handler(req: Request): Promise<Response> {
   const key = `log/${owner.owner}/${ts}-${rand}`;
 
   const store = getSyncStore();
+  if (!parsed.encrypted) {
+    const sealed = encryptAtRest(parsed.payload);
+    if (sealed) {
+      await store.setJSON(key, {
+        v: 1,
+        encrypted: false,
+        serverEncrypted: true,
+        payload: sealed,
+      });
+      return jsonResponse(req, { key });
+    }
+  }
+
   await store.setJSON(key, {
     v: 1,
     encrypted: parsed.encrypted,

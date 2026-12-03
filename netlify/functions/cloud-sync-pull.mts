@@ -1,5 +1,11 @@
 import type { Config } from '@netlify/functions';
-import { getSyncStore, handleOptions, jsonResponse, resolveOwner } from '../lib/cloud.mts';
+import {
+  decryptAtRest,
+  getSyncStore,
+  handleOptions,
+  jsonResponse,
+  resolveOwner,
+} from '../lib/cloud.mts';
 
 const MAX_ENTRIES = 200;
 
@@ -37,15 +43,30 @@ export default async function handler(req: Request): Promise<Response> {
   for (const key of slice) {
     const item = (await store.get(key, { type: 'json' })) as {
       encrypted?: boolean;
+      serverEncrypted?: boolean;
       payload?: unknown;
     } | null;
-    if (item && item.payload !== undefined) {
-      entries.push({
-        key,
-        encrypted: Boolean(item.encrypted),
-        payload: item.payload,
-      });
+    if (!item || item.payload === undefined) continue;
+
+    if (item.serverEncrypted && typeof item.payload === 'string') {
+      try {
+        const decrypted = decryptAtRest(item.payload);
+        entries.push({
+          key,
+          encrypted: false,
+          payload: decrypted,
+        });
+      } catch {
+        // Skip entries that fail integrity check or cannot be decrypted
+      }
+      continue;
     }
+
+    entries.push({
+      key,
+      encrypted: Boolean(item.encrypted),
+      payload: item.payload,
+    });
   }
 
   const cursor = slice.length > 0 ? slice[slice.length - 1] : after || null;

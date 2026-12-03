@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
+  CloudOff,
   Copy,
   Cpu,
   Download,
@@ -188,12 +189,14 @@ export function SettingsView({
     localGetSyncConfig().then((cfg) => {
       if (!active) return;
       setSyncCfg(cfg);
-      if (cfg.mode === 'account' && isCloudSyncConfigured()) {
+      if (cfg.mode === 'account' && isCloudSyncConfigured() && isOnline) {
         listLinkedDevices()
           .then((devs) => {
             if (active) setLinkedDevices(devs);
           })
           .catch(() => undefined);
+      } else if (!isOnline) {
+        setLinkedDevices([]);
       }
     });
     return () => {
@@ -256,7 +259,7 @@ export function SettingsView({
   async function refreshSyncConfig() {
     const cfg = await localGetSyncConfig();
     setSyncCfg(cfg);
-    if (cfg.mode === 'account' && isCloudSyncConfigured()) {
+    if (cfg.mode === 'account' && isCloudSyncConfigured() && isOnline) {
       const devs = await listLinkedDevices().catch(() => []);
       setLinkedDevices(devs);
     } else {
@@ -265,6 +268,10 @@ export function SettingsView({
   }
 
   async function handleCreateChain() {
+    if (!isOnline) {
+      setSyncError('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+      return;
+    }
     setSyncBusy(true);
     setSyncError(null);
     setSyncNotice(null);
@@ -289,6 +296,10 @@ export function SettingsView({
 
   async function handleJoinChain(e: React.FormEvent) {
     e.preventDefault();
+    if (!isOnline) {
+      setSyncError('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+      return;
+    }
     setSyncError(null);
     setSyncNotice(null);
     const cleaned = normalizeSyncPhrase(joinPhrase);
@@ -318,6 +329,10 @@ export function SettingsView({
 
   async function handleClaimCode(e: React.FormEvent) {
     e.preventDefault();
+    if (!isOnline) {
+      setSyncError('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+      return;
+    }
     setSyncError(null);
     setSyncNotice(null);
     const code = linkCodeInput.trim().toUpperCase();
@@ -348,6 +363,10 @@ export function SettingsView({
   }
 
   async function handleManualSyncNow() {
+    if (!isOnline) {
+      setSyncError('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+      return;
+    }
     setSyncBusy(true);
     setSyncError(null);
     setSyncNotice(null);
@@ -383,6 +402,10 @@ export function SettingsView({
   }
 
   async function handleCreateDeviceCode() {
+    if (!isOnline) {
+      setSyncError('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+      return;
+    }
     setSyncBusy(true);
     setSyncError(null);
     try {
@@ -396,6 +419,10 @@ export function SettingsView({
   }
 
   async function handleRevokeDevice(id: string) {
+    if (!isOnline) {
+      setSyncError('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
+      return;
+    }
     try {
       await revokeLinkedDevice(id);
       await refreshSyncConfig();
@@ -518,6 +545,7 @@ export function SettingsView({
           </div>
           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
             أنت تعمل حالياً بحساب ضيف محلي. يمكنك الاحتفاظ بجميع عملياتك ومحافظك وربطها فوراً عبر إنشاء سلسلة مزامنة من 24 كلمة أدناه أو ربط رمز حساب من <bdi dir="ltr">/app/link/</bdi>.
+            {!isOnline && ' (تتطلب الترقية والمزامنة السحابية اتصالاً بالإنترنت.)'}
           </p>
         </section>
       )}
@@ -885,7 +913,10 @@ export function SettingsView({
                   </div>
                   <button
                     type="button"
-                    disabled={embedProgress !== null}
+                    disabled={
+                      embedProgress !== null ||
+                      (!isOnline && !ollamaStatus?.embedded?.present && !ollamaStatus?.embedded?.loaded)
+                    }
                     onClick={handleToggleEmbeddedModel}
                     className="ledger-btn-secondary h-8 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
                   >
@@ -1028,6 +1059,13 @@ export function SettingsView({
             </span>
           </div>
 
+          {!isOnline && (
+            <div className="p-3 rounded-xl bg-[var(--warning-soft)] text-[var(--warning)] text-xs flex items-center gap-2">
+              <CloudOff size={16} strokeWidth={1.5} className="shrink-0" />
+              <span>وضع عدم الاتصال نشط — تم إيقاف المزامنة وربط الأجهزة تلقائياً، وبياناتك محفوظة محلياً.</span>
+            </div>
+          )}
+
           {syncCfg.mode === 'off' ? (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div className="p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-3">
@@ -1040,7 +1078,7 @@ export function SettingsView({
                 </p>
                 <button
                   type="button"
-                  disabled={syncBusy}
+                  disabled={!isOnline || syncBusy}
                   onClick={handleCreateChain}
                   className="ledger-btn-primary w-full h-9 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
                 >
@@ -1059,14 +1097,15 @@ export function SettingsView({
                 <textarea
                   rows={2}
                   dir="ltr"
+                  disabled={!isOnline || syncBusy}
                   value={joinPhrase}
                   onChange={(e) => setJoinPhrase(e.target.value)}
                   placeholder="word1 word2 ... word24"
-                  className="ledger-input w-full p-2.5 rounded-lg text-xs font-mono-num text-end"
+                  className="ledger-input w-full p-2.5 rounded-lg text-xs font-mono-num text-end disabled:opacity-50"
                 />
                 <button
                   type="submit"
-                  disabled={syncBusy || !joinPhrase.trim()}
+                  disabled={!isOnline || syncBusy || !joinPhrase.trim()}
                   className="ledger-btn-secondary w-full h-9 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
                 >
                   ربط هذا الجهاز بالسلسلة
@@ -1085,14 +1124,15 @@ export function SettingsView({
                   type="text"
                   dir="ltr"
                   maxLength={10}
+                  disabled={!isOnline || syncBusy}
                   value={linkCodeInput}
                   onChange={(e) => setLinkCodeInput(e.target.value.toUpperCase())}
                   placeholder="ABCD1234"
-                  className="ledger-input w-full h-9 px-3 rounded-lg text-sm font-mono-num text-center uppercase tracking-widest"
+                  className="ledger-input w-full h-9 px-3 rounded-lg text-sm font-mono-num text-center uppercase tracking-widest disabled:opacity-50"
                 />
                 <button
                   type="submit"
-                  disabled={syncBusy || !linkCodeInput.trim()}
+                  disabled={!isOnline || syncBusy || !linkCodeInput.trim()}
                   className="ledger-btn-secondary w-full h-9 px-3 rounded-lg text-xs font-medium disabled:opacity-50"
                 >
                   تأكيد رمز الربط
@@ -1118,7 +1158,7 @@ export function SettingsView({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={syncBusy}
+                    disabled={!isOnline || syncBusy}
                     onClick={handleManualSyncNow}
                     className="ledger-btn-primary h-9 px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5 disabled:opacity-50"
                   >
@@ -1138,9 +1178,9 @@ export function SettingsView({
                   {syncCfg.mode === 'account' && (
                     <button
                       type="button"
-                      disabled={syncBusy}
+                      disabled={!isOnline || syncBusy}
                       onClick={handleCreateDeviceCode}
-                      className="ledger-btn-secondary h-9 px-3.5 rounded-lg text-xs font-medium"
+                      className="ledger-btn-secondary h-9 px-3.5 rounded-lg text-xs font-medium disabled:opacity-50"
                     >
                       إنشاء رمز ربط لجهاز جديد
                     </button>
@@ -1229,8 +1269,9 @@ export function SettingsView({
                         </div>
                         <button
                           type="button"
+                          disabled={!isOnline}
                           onClick={() => handleRevokeDevice(dev.id)}
-                          className="text-[var(--negative)] hover:underline shrink-0"
+                          className="text-[var(--negative)] hover:underline shrink-0 disabled:opacity-40"
                         >
                           إلغاء
                         </button>

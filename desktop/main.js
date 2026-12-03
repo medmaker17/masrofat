@@ -103,6 +103,7 @@ function createWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       preload: path.join(__dirname, 'preload.js'),
     },
   });
@@ -128,11 +129,20 @@ app.whenReady().then(() => {
   protocol.handle('masrofat', async (request) => {
     const parsed = new URL(request.url);
     if (parsed.pathname.startsWith('/__ollama/')) {
-      const targetPath = parsed.pathname.slice('/__ollama'.length) + parsed.search;
+      const rawSubPath = parsed.pathname.slice('/__ollama'.length);
+      if (!rawSubPath.startsWith('/api/') || rawSubPath.includes('..')) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      const targetPath = rawSubPath + parsed.search;
       const targetUrl = `http://127.0.0.1:11434${targetPath}`;
+      const safeHeaders = new Headers();
+      const contentType = request.headers.get('content-type');
+      const accept = request.headers.get('accept');
+      if (contentType) safeHeaders.set('content-type', contentType);
+      if (accept) safeHeaders.set('accept', accept);
       const init = {
         method: request.method,
-        headers: request.headers,
+        headers: safeHeaders,
       };
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         init.body = await request.arrayBuffer();

@@ -2,8 +2,10 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, KeyRound, LogIn, LogOut, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
+import { CloudOff, Copy, KeyRound, LogIn, LogOut, RefreshCw, ShieldCheck, Wallet } from 'lucide-react';
 import QRCode from 'qrcode';
+import { validateEmailSyntaxAndDomain } from '@/lib/auth/email-validation';
+import { isBrowserOnline, subscribeOnlineStatus } from '@/lib/cloud-sync/connectivity';
 import { createLinkCode } from '@/lib/cloud-sync/engine';
 import {
   getIdentitySettings,
@@ -18,6 +20,7 @@ import {
 
 export default function LinkDevicePage() {
   const [checking, setChecking] = useState(true);
+  const [isOnline, setIsOnline] = useState(() => isBrowserOnline());
   const [user, setUser] = useState<IdentityUserInfo | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
 
@@ -36,7 +39,11 @@ export default function LinkDevicePage() {
 
   useEffect(() => {
     let active = true;
-    (async () => {
+    const loadSession = async () => {
+      if (!isBrowserOnline()) {
+        if (active) setChecking(false);
+        return;
+      }
       try {
         const [cb, settings] = await Promise.all([
           handleIdentityCallback(),
@@ -49,9 +56,20 @@ export default function LinkDevicePage() {
       } finally {
         if (active) setChecking(false);
       }
-    })();
+    };
+
+    loadSession();
+    const unsubscribe = subscribeOnlineStatus((online) => {
+      if (!active) return;
+      setIsOnline(online);
+      if (online) {
+        setChecking(true);
+        loadSession();
+      }
+    });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -79,13 +97,24 @@ export default function LinkDevicePage() {
 
   async function handleEmailSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!isOnline || !isBrowserOnline()) {
+      setError('لا يوجد اتصال بالإنترنت — تسجيل الدخول وربط الأجهزة يتطلبان اتصالاً بالإنترنت');
+      return;
+    }
     setError(null);
     setAuthBusy(true);
     try {
-      const logged =
-        authMode === 'login'
-          ? await identityLogin(email, password)
-          : await identitySignup(email, password, name);
+      if (authMode === 'signup') {
+        const check = validateEmailSyntaxAndDomain(email);
+        if (!check.valid) {
+          setError(check.error || 'يرجى إدخال بريد إلكتروني حقيقي');
+          return;
+        }
+        const logged = await identitySignup(check.normalized, password, name);
+        setUser(logged);
+        return;
+      }
+      const logged = await identityLogin(email, password);
       setUser(logged);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تسجيل الدخول');
@@ -139,7 +168,27 @@ export default function LinkDevicePage() {
 
       <main className="w-full max-w-md mx-auto my-10">
         <div className="ledger-card rounded-2xl p-6 sm:p-8 space-y-5">
-          {checking ? (
+          {!isOnline ? (
+            <div className="space-y-4 text-center py-2">
+              <div className="w-11 h-11 rounded-xl bg-[var(--warning-soft)] text-[var(--warning)] flex items-center justify-center mx-auto">
+                <CloudOff size={20} strokeWidth={1.5} />
+              </div>
+              <div className="space-y-1.5">
+                <h1 className="text-lg font-medium text-[var(--text-primary)]">
+                  لا يوجد اتصال بالإنترنت
+                </h1>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  ربط الأجهزة وتسجيل الدخول بحساب جوجل يتطلب اتصالاً بالإنترنت. يمكنك العودة إلى التطبيق واستخدام حساب الضيف محلياً.
+                </p>
+              </div>
+              <Link
+                href="/app/"
+                className="ledger-btn-primary w-full h-10 rounded-lg text-sm font-medium flex items-center justify-center"
+              >
+                العودة إلى التطبيق (وضع الضيف)
+              </Link>
+            </div>
+          ) : checking ? (
             <div className="text-center text-sm text-[var(--text-muted)] py-8">
               جاري التحقق من الجلسة
             </div>

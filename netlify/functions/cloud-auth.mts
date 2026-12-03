@@ -1,7 +1,16 @@
 import crypto from 'node:crypto';
 import type { Config } from '@netlify/functions';
 import { verifyEmailDomainHasMx } from '../../src/lib/auth/email-mx';
-import { getSyncStore, handleOptions, jsonResponse, sha256Hex } from '../lib/cloud.mts';
+import {
+  checkCloudRateLimit,
+  clearCloudRateLimit,
+  getClientIp,
+  getSyncStore,
+  handleOptions,
+  jsonResponse,
+  recordCloudRateLimit,
+  sha256Hex,
+} from '../lib/cloud.mts';
 
 export const config: Config = {
   path: '/cloud/auth',
@@ -32,8 +41,16 @@ export default async function handler(req: Request): Promise<Response> {
   const email = (body.email || '').trim().toLowerCase();
   const password = body.password || '';
   const name = (body.name || '').trim();
+  const ip = getClientIp(req);
+  const windowMs = 15 * 60 * 1000;
 
   if (body.action === 'signup') {
+    const rate = await checkCloudRateLimit('auth-signup', ip, 5, windowMs);
+    if (rate.blocked) {
+      return jsonResponse(req, { error: 'تم تجاوز الحد المسموح به، حاول بعد قليل' }, 429);
+    }
+    await recordCloudRateLimit('auth-signup', ip, windowMs);
+
     if (name.length < 2) {
       return jsonResponse(req, { error: 'الاسم مطلوب (حرفان على الأقل).' }, 400);
     }
@@ -81,6 +98,11 @@ export default async function handler(req: Request): Promise<Response> {
   }
 
   if (body.action === 'login') {
+    const rate = await checkCloudRateLimit('auth-login', ip, 10, windowMs);
+    if (rate.blocked) {
+      return jsonResponse(req, { error: 'تم تجاوز الحد المسموح به، حاول بعد قليل' }, 429);
+    }
+
     if (!email || !password) {
       return jsonResponse(req, { error: 'البريد الإلكتروني وكلمة المرور مطلوبان' }, 400);
     }
@@ -104,6 +126,7 @@ export default async function handler(req: Request): Promise<Response> {
     };
 
     if (!tokenRes.ok || !tokenData.access_token) {
+      await recordCloudRateLimit('auth-login', ip, windowMs);
       const errMsg = (tokenData.error_description || tokenData.msg || '').toLowerCase();
       if (errMsg.includes('not confirmed') || errMsg.includes('confirm')) {
         return jsonResponse(
@@ -117,6 +140,8 @@ export default async function handler(req: Request): Promise<Response> {
       }
       return jsonResponse(req, { error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' }, 401);
     }
+
+    await clearCloudRateLimit('auth-login', ip);
 
     const userRes = await fetch(`${SITE_URL}/.netlify/identity/user`, {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
