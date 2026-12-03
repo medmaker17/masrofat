@@ -1,3 +1,10 @@
+import {
+  lockVaultMemoryKey,
+  unlockDekWithPin,
+  unwrapDekToKeystore,
+  wrapDekWithPin,
+} from './vault-crypto';
+
 const APP_LOCK_STORAGE_KEY = 'masrofat_app_lock_v1';
 const PBKDF2_ITERATIONS = 210_000;
 const MAX_PIN_FAILS = 5;
@@ -223,6 +230,7 @@ export async function setupAppLockPin(
     failedAttempts: 0,
     lockedUntil: 0,
   });
+  await wrapDekWithPin(pin);
 }
 
 export async function verifyAppLockPin(
@@ -244,6 +252,7 @@ export async function verifyAppLockPin(
       failedAttempts: 0,
       lockedUntil: 0,
     });
+    await unlockDekWithPin(pin);
     return { ok: true };
   }
 
@@ -275,8 +284,13 @@ export function updateAutoLockMinutes(minutes: AutoLockMinutes): void {
   writeRecord({ ...rec, autoLockMinutes: minutes });
 }
 
-export function disableAppLock(): void {
+export async function disableAppLock(): Promise<void> {
   removeStorage(APP_LOCK_STORAGE_KEY);
+  await unwrapDekToKeystore();
+}
+
+export function lockAppNow(): void {
+  lockVaultMemoryKey();
 }
 
 export async function isPlatformBiometricSupported(): Promise<boolean> {

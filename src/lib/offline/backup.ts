@@ -45,6 +45,8 @@ export interface ParsedImportData {
   budgets: Partial<Budget>[];
   outings: Partial<Outing>[];
   recurringExpenses: Partial<RecurringExpense>[];
+  debts: Partial<DebtItem>[];
+  savingsGoals: Partial<SavingsGoal>[];
 }
 
 export interface ImportValidationResult {
@@ -60,6 +62,8 @@ export interface ImportValidationResult {
     budgets: number;
     outings: number;
     recurringExpenses: number;
+    debts: number;
+    savingsGoals: number;
   };
 }
 
@@ -83,6 +87,20 @@ const TYPE_ARABIC_LABELS: Record<TransactionType, string> = {
 };
 
 const VALID_TYPES = new Set<TransactionType>(['expense', 'income', 'transfer']);
+const VALID_DEBT_DIRECTIONS = new Set(['owed_to_me', 'i_owe']);
+
+function emptyImportSummary() {
+  return {
+    transactions: 0,
+    categories: 0,
+    wallets: 0,
+    budgets: 0,
+    outings: 0,
+    recurringExpenses: 0,
+    debts: 0,
+    savingsGoals: 0,
+  };
+}
 
 function escapeCsvField(value: string | number | null | undefined): string {
   const str = value === null || value === undefined ? '' : String(value);
@@ -280,14 +298,7 @@ function parseCsvRows(rawCsv: string): string[][] {
 function validateJsonImport(rawText: string): ImportValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const emptySummary = {
-    transactions: 0,
-    categories: 0,
-    wallets: 0,
-    budgets: 0,
-    outings: 0,
-    recurringExpenses: 0,
-  };
+  const emptySummary = emptyImportSummary();
 
   let parsed: unknown;
   try {
@@ -321,6 +332,8 @@ function validateJsonImport(rawText: string): ImportValidationResult {
   const rawBudgets = Array.isArray(obj.budgets) ? obj.budgets : [];
   const rawOutings = Array.isArray(obj.outings) ? obj.outings : [];
   const rawRecurring = Array.isArray(obj.recurringExpenses) ? obj.recurringExpenses : [];
+  const rawDebts = Array.isArray(obj.debts) ? obj.debts : [];
+  const rawSavingsGoals = Array.isArray(obj.savingsGoals) ? obj.savingsGoals : [];
 
   if (
     rawTransactions.length === 0 &&
@@ -328,7 +341,9 @@ function validateJsonImport(rawText: string): ImportValidationResult {
     rawWallets.length === 0 &&
     rawBudgets.length === 0 &&
     rawOutings.length === 0 &&
-    rawRecurring.length === 0
+    rawRecurring.length === 0 &&
+    rawDebts.length === 0 &&
+    rawSavingsGoals.length === 0
   ) {
     errors.push('الملف لا يحتوي على أي بيانات صالحة للاستيراد');
   }
@@ -381,6 +396,117 @@ function validateJsonImport(rawText: string): ImportValidationResult {
     });
   });
 
+  const validDebts: Partial<DebtItem>[] = [];
+  rawDebts.slice(0, MAX_IMPORT_ROWS).forEach((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      errors.push(`الدين رقم ${index + 1} غير صالح`);
+      return;
+    }
+    const row = item as Record<string, unknown>;
+    const personName =
+      typeof row.personName === 'string' ? row.personName.trim().slice(0, 200) : '';
+    const direction = typeof row.direction === 'string' ? row.direction.trim() : '';
+    const totalAmount = Number(row.totalAmount);
+    const hasRemaining =
+      row.remainingAmount !== undefined && row.remainingAmount !== null;
+    const remainingAmount = hasRemaining ? Number(row.remainingAmount) : undefined;
+    const hasPaid = row.paidAmount !== undefined && row.paidAmount !== null;
+    const paidAmount = hasPaid ? Number(row.paidAmount) : 0;
+
+    if (!personName) {
+      errors.push(`الدين رقم ${index + 1}: اسم الشخص مطلوب`);
+      return;
+    }
+    if (!VALID_DEBT_DIRECTIONS.has(direction)) {
+      errors.push(`الدين رقم ${index + 1}: اتجاه الدين غير صالح`);
+      return;
+    }
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+      errors.push(`الدين رقم ${index + 1}: إجمالي المبلغ يجب أن يكون أكبر من 0`);
+      return;
+    }
+    if (hasRemaining && (!Number.isFinite(remainingAmount) || (remainingAmount as number) <= 0)) {
+      errors.push(`الدين رقم ${index + 1}: المبلغ المتبقي يجب أن يكون أكبر من 0`);
+      return;
+    }
+    if (!Number.isFinite(paidAmount) || paidAmount < 0) {
+      errors.push(`الدين رقم ${index + 1}: المبلغ المدفوع غير صالح`);
+      return;
+    }
+    if (
+      row.dueDate !== undefined &&
+      row.dueDate !== null &&
+      row.dueDate !== '' &&
+      !isValidDateString(row.dueDate)
+    ) {
+      errors.push(`الدين رقم ${index + 1}: تاريخ الاستحقاق غير صالح`);
+      return;
+    }
+
+    validDebts.push({
+      ...(typeof row.id === 'string' && row.id.trim() ? { id: row.id.trim().slice(0, 200) } : {}),
+      personName,
+      direction: direction as DebtItem['direction'],
+      totalAmount,
+      paidAmount,
+      dueDate: isValidDateString(row.dueDate) ? row.dueDate.slice(0, 10) : null,
+      walletId: typeof row.walletId === 'string' ? row.walletId.slice(0, 200) : null,
+      notes: typeof row.notes === 'string' ? row.notes.slice(0, 200) : null,
+      status: row.status === 'settled' ? 'settled' : 'open',
+    });
+  });
+
+  const validSavingsGoals: Partial<SavingsGoal>[] = [];
+  rawSavingsGoals.slice(0, MAX_IMPORT_ROWS).forEach((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      errors.push(`هدف الادخار رقم ${index + 1} غير صالح`);
+      return;
+    }
+    const row = item as Record<string, unknown>;
+    const name = typeof row.name === 'string' ? row.name.trim().slice(0, 200) : '';
+    const targetAmount = Number(row.targetAmount);
+    const rawSaved =
+      row.savedAmount !== undefined && row.savedAmount !== null
+        ? row.savedAmount
+        : row.currentAmount;
+    const savedAmount =
+      rawSaved !== undefined && rawSaved !== null ? Number(rawSaved) : 0;
+
+    if (!name) {
+      errors.push(`هدف الادخار رقم ${index + 1}: اسم الهدف مطلوب`);
+      return;
+    }
+    if (!Number.isFinite(targetAmount) || targetAmount <= 0) {
+      errors.push(`هدف الادخار رقم ${index + 1}: المبلغ المستهدف يجب أن يكون أكبر من 0`);
+      return;
+    }
+    if (!Number.isFinite(savedAmount) || savedAmount < 0) {
+      errors.push(`هدف الادخار رقم ${index + 1}: المبلغ المدخر غير صالح`);
+      return;
+    }
+    if (
+      row.targetDate !== undefined &&
+      row.targetDate !== null &&
+      row.targetDate !== '' &&
+      !isValidDateString(row.targetDate)
+    ) {
+      errors.push(`هدف الادخار رقم ${index + 1}: التاريخ المستهدف غير صالح`);
+      return;
+    }
+
+    validSavingsGoals.push({
+      ...(typeof row.id === 'string' && row.id.trim() ? { id: row.id.trim().slice(0, 200) } : {}),
+      name,
+      targetAmount,
+      savedAmount,
+      targetDate: isValidDateString(row.targetDate) ? row.targetDate.slice(0, 10) : null,
+      walletId: typeof row.walletId === 'string' ? row.walletId.slice(0, 200) : null,
+      ...(typeof row.color === 'string' && row.color.trim()
+        ? { color: row.color.trim().slice(0, 200) }
+        : {}),
+    });
+  });
+
   const data: ParsedImportData = {
     categories: rawCategories as Partial<Category>[],
     wallets: rawWallets as Partial<Wallet>[],
@@ -390,6 +516,8 @@ function validateJsonImport(rawText: string): ImportValidationResult {
     recurringExpenses: Array.isArray(rawRecurring)
       ? (rawRecurring as Partial<RecurringExpense>[])
       : [],
+    debts: validDebts,
+    savingsGoals: validSavingsGoals,
   };
 
   return {
@@ -405,6 +533,8 @@ function validateJsonImport(rawText: string): ImportValidationResult {
       budgets: data.budgets.length,
       outings: data.outings.length,
       recurringExpenses: data.recurringExpenses.length,
+      debts: validDebts.length,
+      savingsGoals: validSavingsGoals.length,
     },
   };
 }
@@ -412,14 +542,7 @@ function validateJsonImport(rawText: string): ImportValidationResult {
 function validateCsvImport(rawText: string): ImportValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const emptySummary = {
-    transactions: 0,
-    categories: 0,
-    wallets: 0,
-    budgets: 0,
-    outings: 0,
-    recurringExpenses: 0,
-  };
+  const emptySummary = emptyImportSummary();
 
   const rows = parseCsvRows(rawText);
   if (rows.length < 2) {
@@ -520,6 +643,8 @@ function validateCsvImport(rawText: string): ImportValidationResult {
     budgets: [],
     outings: [],
     recurringExpenses: [],
+    debts: [],
+    savingsGoals: [],
   };
 
   return {
@@ -549,14 +674,7 @@ export function parseAndValidateImport(
       data: null,
       errors: ['حجم ملف الاستيراد يتجاوز الحد الآمن (10 ميغابايت)'],
       warnings: [],
-      summary: {
-        transactions: 0,
-        categories: 0,
-        wallets: 0,
-        budgets: 0,
-        outings: 0,
-        recurringExpenses: 0,
-      },
+      summary: emptyImportSummary(),
     };
   }
   const cleaned = rawContent.replace(/^\uFEFF/, '').trim();
