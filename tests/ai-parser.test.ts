@@ -99,6 +99,69 @@ describe('Algerian Darija & Arabic NLP Parser (Tier 1)', () => {
     });
   });
 
+  it('parses spaced compound sentence «300 دج قهوة و 2000 دج انترنت» into 2 items', () => {
+    const res = parseDarijaTransaction('300 دج قهوة و 2000 دج انترنت');
+    expect(res.needsClarification).toBe(false);
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0]).toMatchObject({
+      amount: 300,
+      description: 'قهوة',
+      categoryName: 'مأكولات ومشروبات',
+      type: 'expense',
+    });
+    expect(res.items[1]).toMatchObject({
+      amount: 2000,
+      description: 'انترنت',
+      categoryName: 'الفواتير',
+      type: 'expense',
+    });
+  });
+
+  it('parses mixed income and expense «دخلتلي 65000 دج راتب و 800 دج غداء» into 2 items', () => {
+    const res = parseDarijaTransaction('دخلتلي 65000 دج راتب و 800 دج غداء');
+    expect(res.needsClarification).toBe(false);
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0]).toMatchObject({
+      amount: 65000,
+      description: 'دخل من العمل',
+      categoryName: 'الراتب',
+      type: 'income',
+    });
+    expect(res.items[1]).toMatchObject({
+      amount: 800,
+      description: 'غداء',
+      categoryName: 'مأكولات ومشروبات',
+      type: 'expense',
+    });
+  });
+
+  it('parses «3200 دج قضيان الدار و 2000 دج فاتورة النت» into 2 items', () => {
+    const res = parseDarijaTransaction('3200 دج قضيان الدار و 2000 دج فاتورة النت');
+    expect(res.needsClarification).toBe(false);
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0]).toMatchObject({
+      amount: 3200,
+      categoryName: 'مأكولات ومشروبات',
+      type: 'expense',
+    });
+    expect(res.items[1]).toMatchObject({
+      amount: 2000,
+      categoryName: 'الفواتير',
+      type: 'expense',
+    });
+  });
+
+  it('keeps «خلصت كراء مليون و نص» as 1 item of 15000 دج', () => {
+    const res = parseDarijaTransaction('خلصت كراء مليون و نص');
+    expect(res.needsClarification).toBe(false);
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]).toMatchObject({
+      amount: 15000,
+      categoryName: 'الفواتير',
+      type: 'expense',
+    });
+  });
+
   it('parses wallet transfer «حولت 2000 دج من CCP للكاش»', () => {
     const res = parseDarijaTransaction('حولت 2000 دج من CCP للكاش');
     expect(res.needsClarification).toBe(false);

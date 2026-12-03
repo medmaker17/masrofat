@@ -412,24 +412,23 @@ function cleanDescription(rawSegment: string, amountMatchedText: string): string
  */
 function splitCompoundSegments(rawText: string): string[] {
   const normDigits = normalizeDigits(rawText);
-  // Split on " و " or "،" or "," or "+" when followed by a clause that has its own item or amount
-  // Specifically handle "و<word>" after a number, e.g. "100 وحلوى بـ 80"
+  // Split on "،", ",", "+", spaced " و ", or attached " و<word>"
   const parts = normDigits
-    .split(/(?:\s*[،,+]\s*|\s+و(?=\S)|(?<=\d)\s+و(?=\S))/)
+    .split(/(?:\s*[،,+]\s*|\s+و\s+|\s+و(?=\S))/)
     .map((p) => p.trim())
     .filter(Boolean);
 
   if (parts.length <= 1) return [rawText.trim()];
 
-  // Merge parts that don't have a number with the adjacent part (e.g. "خرجت مع صحابي" + "وصرفت 1200 دج")
+  // Merge parts that don't have an amount with the adjacent part (e.g. "خرجت مع صحابي" + "وصرفت 1200 دج", "مليون و نص")
   const merged: string[] = [];
   for (const part of parts) {
-    const hasNum = /\d|مليون|ملاين|ملايين|ميه|مئه|الف|الاف/.test(normalizeArabic(part));
+    const hasAmount = extractAlgerianAmount(part, true) !== null;
     if (merged.length === 0) {
       merged.push(part);
     } else {
-      const prevHasNum = /\d|مليون|ملاين|ملايين|ميه|مئه|الف|الاف/.test(normalizeArabic(merged[merged.length - 1]));
-      if (prevHasNum && hasNum) {
+      const prevHasAmount = extractAlgerianAmount(merged[merged.length - 1], true) !== null;
+      if (prevHasAmount && hasAmount) {
         merged.push(part);
       } else {
         merged[merged.length - 1] = `${merged[merged.length - 1]} و${part}`;
