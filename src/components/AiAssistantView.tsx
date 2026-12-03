@@ -1,13 +1,14 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Cpu, Send, User as UserIcon } from 'lucide-react';
-import type { AIMode, FinancialChatContext, OllamaStatus } from '@/lib/ai/ollama-provider';
+import type { AIMode, FinancialChatContext } from '@/lib/ai/ollama-provider';
 import {
   askFinancialAssistant,
   getAiStatus,
   getSavedAiPrefs,
   saveAiPrefs,
+  type ExtendedAiStatus,
 } from '@/lib/local-runtime/client';
 import type { Budget, Category, Outing, Transaction, Wallet } from '@/types';
 import { getCurrentMonthISO, getWalletDisplayBalance } from './format';
@@ -37,6 +38,13 @@ const QUICK_PROMPTS = [
   'حلل مصاريف الخرجات النشطة',
 ];
 
+const THINKING_PHASES = [
+  'جاري قراءة سجل عملياتك والمحافظ',
+  'جاري تحليل الميزانيات والتصنيفات',
+  'جاري صياغة الإجابة التحليلية',
+  'النموذج يكمّل التفاصيل والأرقام',
+];
+
 export function AiAssistantView({
   wallets,
   categories,
@@ -47,10 +55,34 @@ export function AiAssistantView({
 }: AiAssistantViewProps) {
   const [question, setQuestion] = useState('');
   const [sending, setSending] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [thinkingStepIndex, setThinkingStepIndex] = useState(0);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
+  const [streamedText, setStreamedText] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
+  const [ollamaStatus, setOllamaStatus] = useState<ExtendedAiStatus | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>('');
   const [aiMode, setAiMode] = useState<AIMode>('auto');
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!sending) {
+      setElapsedMs(0);
+      setThinkingStepIndex(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      const diff = Date.now() - startedAt;
+      setElapsedMs(diff);
+      setThinkingStepIndex(Math.floor(diff / 1100) % THINKING_PHASES.length);
+    }, 100);
+    return () => clearInterval(timer);
+  }, [sending]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, sending, streamedText]);
 
   useEffect(() => {
     let active = true;
@@ -129,6 +161,30 @@ export function AiAssistantView({
     };
   }, [wallets, categories, transactions, budgets, outings]);
 
+  async function streamReplyWords(msgId: string, fullText: string) {
+    const tokens = fullText.split(/(\s+)/);
+    if (tokens.length <= 6) {
+      setStreamingMsgId(null);
+      setStreamedText('');
+      return;
+    }
+    setStreamingMsgId(msgId);
+    setStreamedText('');
+    let idx = 0;
+    await new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        idx = Math.min(tokens.length, idx + 6);
+        setStreamedText(tokens.slice(0, idx).join(''));
+        if (idx >= tokens.length) {
+          clearInterval(timer);
+          setStreamingMsgId(null);
+          setStreamedText('');
+          resolve();
+        }
+      }, 28);
+    });
+  }
+
   async function handleAsk(textToSend: string) {
     const trimmed = textToSend.trim();
     if (!trimmed || sending) return;
@@ -142,6 +198,7 @@ export function AiAssistantView({
     setMessages((prev) => [...prev, userMsg]);
     setQuestion('');
     setSending(true);
+    const startedAt = Date.now();
 
     try {
       const reply = await askFinancialAssistant(trimmed, financialContext, {
@@ -149,15 +206,23 @@ export function AiAssistantView({
         mode: aiMode,
       });
 
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 550) {
+        await new Promise((r) => setTimeout(r, 550 - elapsed));
+      }
+
+      const msgId = `a-${Date.now()}`;
       const assistantMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
+        id: msgId,
         role: 'assistant',
         content: reply.reply,
         provider: reply.provider,
         modelUsed: reply.modelUsed,
-        latencyMs: reply.latencyMs,
+        latencyMs: reply.latencyMs || Date.now() - startedAt,
       };
+      setSending(false);
       setMessages((prev) => [...prev, assistantMsg]);
+      await streamReplyWords(msgId, reply.reply);
     } finally {
       setSending(false);
     }
@@ -285,7 +350,19 @@ export function AiAssistantView({
                       : 'bg-[var(--bg-card)] border-[var(--hairline)] text-[var(--text-primary)]'
                   }`}
                 >
-                  <div className="whitespace-pre-wrap">{msg.content}</div>
+                  <div className="whitespace-pre-wrap">
+                    {streamingMsgId === msg.id ? (
+                      <>
+                        {streamedText}
+                        <span
+                          className="ai-caret inline-block w-1.5 h-4 align-middle ms-1 bg-[var(--accent)]"
+                          aria-hidden="true"
+                        />
+                      </>
+                    ) : (
+                      msg.content
+                    )}
+                  </div>
                   {msg.role === 'assistant' && msg.modelUsed && (
                     <div className="mt-2 pt-1.5 border-t border-[var(--hairline)] flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
                       <span>
@@ -306,10 +383,46 @@ export function AiAssistantView({
           )}
 
           {sending && (
-            <div className="text-xs text-[var(--text-muted)] px-2">
-              جاري تحليل بياناتك المالية...
+            <div className="flex items-start gap-2.5" role="status" aria-live="polite">
+              <div className="w-7 h-7 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0 mt-0.5">
+                <Bot size={15} strokeWidth={1.5} />
+              </div>
+
+              <div className="flex-1 rounded-xl px-3.5 py-3 bg-[var(--bg-card)] border border-[var(--hairline)] space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    {ollamaStatus?.available && aiMode !== 'local-only'
+                      ? `Ollama (${selectedModel || ollamaStatus.model})`
+                      : ollamaStatus?.embedded?.loaded && aiMode !== 'local-only'
+                        ? 'النموذج المدمج Qwen2.5'
+                        : 'المحرك التحليلي المحلي'}
+                  </span>
+                  <bdi dir="ltr" className="font-mono-num text-[var(--text-muted)]">
+                    {(elapsedMs / 1000).toFixed(1)}s
+                  </bdi>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
+                  <span className="inline-flex items-center gap-1" aria-hidden="true">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] ai-dot-1" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] ai-dot-2" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] ai-dot-3" />
+                  </span>
+                  <span>{THINKING_PHASES[thinkingStepIndex]}</span>
+                </div>
+
+                <div className="h-1 w-full rounded-full bg-[var(--bg-raised)] overflow-hidden">
+                  <div className="h-full w-2/5 rounded-full bg-[var(--accent)] ai-rail-bar" />
+                </div>
+
+                <div className="space-y-1.5 pt-0.5" aria-hidden="true">
+                  <div className="h-2 w-4/5 rounded bg-[var(--bg-raised)]" />
+                  <div className="h-2 w-3/5 rounded bg-[var(--bg-raised)]" />
+                </div>
+              </div>
             </div>
           )}
+          <div ref={messagesEndRef} />
         </div>
 
         {/* Input Form */}

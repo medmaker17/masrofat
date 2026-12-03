@@ -92,8 +92,15 @@ export function DesktopSidebar({
 
       <div className="pt-4 mt-4 border-t border-[var(--hairline)] space-y-2">
         <div className="px-2 py-1">
-          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
-            <bdi>{user.name}</bdi>
+          <div className="flex items-center gap-2">
+            <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+              <bdi>{user.name}</bdi>
+            </div>
+            {(user.isGuest || user.email === 'guest@local' || user.email.endsWith('@guest.local')) && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-raised)] border border-[var(--hairline)] text-[var(--text-muted)] shrink-0">
+                حساب ضيف
+              </span>
+            )}
           </div>
           <div className="text-xs text-[var(--text-muted)] truncate">
             <bdi dir="ltr">{user.email}</bdi>

@@ -1,12 +1,28 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, KeyRound, LogIn, Moon, ShieldCheck, Sun, Wallet } from 'lucide-react';
+import {
+  ArrowLeft,
+  KeyRound,
+  LogIn,
+  MailCheck,
+  Moon,
+  ShieldCheck,
+  Sun,
+  UserRound,
+  Wallet,
+} from 'lucide-react';
+import { validateEmailSyntaxAndDomain } from '@/lib/auth/email-validation';
 import { normalizeSyncPhrase, validateSyncPhrase } from '@/lib/cloud-sync/chain';
 import { CLOUD_URL, isCloudOrigin, isCloudSyncConfigured } from '@/lib/cloud-sync/config';
-import { claimLinkCode, syncNow } from '@/lib/cloud-sync/engine';
+import {
+  claimLinkCode,
+  cloudAuthLogin,
+  cloudAuthSignup,
+  syncNow,
+} from '@/lib/cloud-sync/engine';
 import { getIdentitySettings, identityOAuthGoogle } from '@/lib/cloud-sync/identity';
-import { isStandaloneMode, loginUser, registerUser } from '@/lib/local-runtime/client';
+import { isStandaloneMode, loginAsGuest, loginUser, registerUser } from '@/lib/local-runtime/client';
 import { localLoginExternal, localSetSyncConfig } from '@/lib/local-runtime/vault';
 import type { User } from '@/types';
 
@@ -30,6 +46,7 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
   const [linkCode, setLinkCode] = useState('');
   const [showChainForm, setShowChainForm] = useState(false);
   const [chainPhrase, setChainPhrase] = useState('');
+  const [pendingConfirmationEmail, setPendingConfirmationEmail] = useState<string | null>(null);
 
   useEffect(() => {
     const st = isStandaloneMode();
@@ -49,13 +66,85 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
     setLoading(true);
 
     try {
-      const user =
-        mode === 'login'
-          ? await loginUser(email, password)
-          : await registerUser(name, email, password, 'DZD');
+      const online = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const useCloudAuth = (standalone || onCloud) && isCloudSyncConfigured() && online;
+
+      if (mode === 'register') {
+        const emailCheck = validateEmailSyntaxAndDomain(email);
+        if (!emailCheck.valid) {
+          setError(emailCheck.error || 'يرجى إدخال بريد إلكتروني حقيقي');
+          return;
+        }
+        if (useCloudAuth) {
+          const res = await cloudAuthSignup({
+            name: name.trim(),
+            email: emailCheck.normalized,
+            password,
+          });
+          if (res.needsConfirmation) {
+            setPendingConfirmationEmail(res.email);
+            return;
+          }
+        }
+        const user = await registerUser(name, emailCheck.normalized, password, 'DZD');
+        onSuccess(user);
+        return;
+      }
+
+      if (useCloudAuth) {
+        try {
+          const res = await cloudAuthLogin({
+            email: email.trim().toLowerCase(),
+            password,
+            deviceLabel: 'جهاز مصروفات',
+          });
+          const user = await localLoginExternal({
+            email: res.user.email,
+            name: res.user.name,
+            provider: 'cloud',
+          });
+          await localSetSyncConfig({
+            mode: 'account',
+            deviceToken: res.deviceToken,
+            accountEmail: res.user.email,
+            cursor: undefined,
+            lastPushAt: undefined,
+          });
+          await syncNow().catch(() => undefined);
+          onSuccess(user);
+          return;
+        } catch (cloudErr) {
+          if (cloudErr instanceof Error && cloudErr.message.includes('تأكيد بريدك')) {
+            throw cloudErr;
+          }
+          // Fall back to local vault if user registered locally offline
+          try {
+            const localUser = await loginUser(email, password);
+            onSuccess(localUser);
+            return;
+          } catch {
+            throw cloudErr;
+          }
+        }
+      }
+
+      const user = await loginUser(email, password);
       onSuccess(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إتمام العملية');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGuestLogin() {
+    setError(null);
+    setLoading(true);
+    try {
+      const user = await loginAsGuest();
+      onSuccess(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر الدخول كضيف');
     } finally {
       setLoading(false);
     }
@@ -273,6 +362,48 @@ export function AuthScreen({ onSuccess, theme, onToggleTheme }: AuthScreenProps)
               <ArrowLeft size={18} strokeWidth={1.5} className="rtl:scale-x-100" />
             </button>
           </form>
+
+          {pendingConfirmationEmail && (
+            <div className="mt-4 p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--accent)]/40 space-y-2.5 text-xs">
+              <div className="flex items-center gap-2 text-sm font-medium text-[var(--accent)]">
+                <MailCheck size={18} strokeWidth={1.5} />
+                <span>تحقّق من بريدك الإلكتروني</span>
+              </div>
+              <p className="text-[var(--text-secondary)] leading-relaxed">
+                أرسلنا رابط تفعيل حقيقي إلى{' '}
+                <bdi dir="ltr" className="font-mono-num text-[var(--text-primary)]">
+                  {pendingConfirmationEmail}
+                </bdi>
+                . افتح صندوق الوارد واضغط على رابط التفعيل، ثم سجّل الدخول من هنا.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingConfirmationEmail(null);
+                  setMode('login');
+                  setError(null);
+                }}
+                className="ledger-btn-secondary w-full h-9 rounded-lg text-xs font-medium"
+              >
+                فعّلت البريد — الانتقال لتسجيل الدخول
+              </button>
+            </div>
+          )}
+
+          <div className="mt-4 pt-4 border-t border-[var(--hairline)] space-y-2">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleGuestLogin}
+              className="ledger-btn-secondary w-full h-10 rounded-lg text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-60"
+            >
+              <UserRound size={17} strokeWidth={1.5} />
+              <span>الدخول كضيف (بدون حساب)</span>
+            </button>
+            <p className="text-[11px] text-center text-[var(--text-muted)]">
+              تُحفظ بيانات الضيف محلياً على هذا الجهاز ويمكنك ترقيته لحساب حقيقي لاحقاً.
+            </p>
+          </div>
 
           {showCloudOptions && (
             <div className="mt-5 space-y-3">

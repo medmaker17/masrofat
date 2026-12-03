@@ -96,6 +96,7 @@ interface SettingsViewProps {
   onDeleteCategory: (id: string) => Promise<void>;
   onImportBackup: (rawText: string, format: 'json' | 'csv') => Promise<void>;
   onReloadBootstrap?: () => Promise<void>;
+  user?: { name: string; email: string; isGuest?: boolean };
 }
 
 export function SettingsView({
@@ -113,6 +114,7 @@ export function SettingsView({
   onDeleteCategory,
   onImportBackup,
   onReloadBootstrap,
+  user,
 }: SettingsViewProps) {
   // Wallet form
   const [walletName, setWalletName] = useState('');
@@ -506,6 +508,19 @@ export function SettingsView({
 
   return (
     <div className="space-y-6">
+      {(user?.isGuest || user?.email === 'guest@local' || user?.email?.endsWith('@guest.local')) && (
+        <section className="ledger-card rounded-2xl p-5 space-y-2 border-[var(--accent)]/40">
+          <div className="flex items-center gap-2">
+            <ShieldCheck size={18} strokeWidth={1.5} className="text-[var(--accent)]" />
+            <h2 className="text-base font-medium text-[var(--text-primary)]">
+              ترقية حساب الضيف
+            </h2>
+          </div>
+          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+            أنت تعمل حالياً بحساب ضيف محلي. يمكنك الاحتفاظ بجميع عملياتك ومحافظك وربطها فوراً عبر إنشاء سلسلة مزامنة من 24 كلمة أدناه أو ربط رمز حساب من <bdi dir="ltr">/app/link/</bdi>.
+          </p>
+        </section>
+      )}
       {/* Wallets + Transfer */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="ledger-card rounded-2xl p-5 space-y-4">

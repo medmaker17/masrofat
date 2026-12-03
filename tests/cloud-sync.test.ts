@@ -11,10 +11,13 @@ import {
   localDeleteTransaction,
   localExportSyncRecords,
   localGetBootstrap,
+  localLoginAsGuest,
   localRegister,
   localSaveTransactions,
+  localUpgradeGuestToAccount,
   resetLocalVaultForTests,
 } from '../src/lib/local-runtime/vault';
+import { validateEmailSyntaxAndDomain } from '../src/lib/auth/email-validation';
 
 describe('cloud-sync chain & vault LWW', () => {
   beforeEach(async () => {
@@ -129,5 +132,48 @@ describe('cloud-sync chain & vault LWW', () => {
       vi.doUnmock('@netlify/identity');
       vi.resetModules();
     }
+  });
+
+  it('rejects fake and disposable email domains while accepting real ones', () => {
+    expect(validateEmailSyntaxAndDomain('user@mailinator.com').valid).toBe(false);
+    expect(validateEmailSyntaxAndDomain('fake@yopmail.com').valid).toBe(false);
+    expect(validateEmailSyntaxAndDomain('abc@test.invalid').valid).toBe(false);
+    expect(validateEmailSyntaxAndDomain('bad..email@gmail.com').valid).toBe(false);
+    expect(validateEmailSyntaxAndDomain('real.user@gmail.com').valid).toBe(true);
+  });
+
+  it('creates guest account and preserves transactions on upgrade', async () => {
+    const guest = await localLoginAsGuest();
+    expect(guest.isGuest).toBe(true);
+    expect(guest.email).toBe('guest@local');
+
+    const boot = await localGetBootstrap();
+    expect(boot?.categories.length).toBe(15);
+    expect(boot?.wallets.some((w) => w.name === 'الكاش')).toBe(true);
+
+    const walletId = boot!.wallets[0].id;
+    const catId = boot!.categories.find((c) => c.type === 'expense')!.id;
+    await localSaveTransactions([
+      {
+        type: 'expense',
+        amount: 320,
+        description: 'قهوة الضيف',
+        categoryId: catId,
+        walletId,
+        toWalletId: null,
+        date: '2026-12-03',
+        source: 'manual',
+      },
+    ]);
+
+    const upgraded = await localUpgradeGuestToAccount({
+      email: 'realuser@gmail.com',
+      name: 'أمين',
+    });
+    expect(upgraded.isGuest).toBeFalsy();
+    expect(upgraded.email).toBe('realuser@gmail.com');
+
+    const bootAfter = await localGetBootstrap();
+    expect(bootAfter?.transactions.some((t) => t.description === 'قهوة الضيف')).toBe(true);
   });
 });

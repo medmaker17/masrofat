@@ -55,6 +55,7 @@ import {
   localImportBackup,
   localLearnCategoryRule,
   localLogin,
+  localLoginAsGuest,
   localLogout,
   localParseDarija,
   localProcessDueRecurring,
@@ -144,6 +145,26 @@ export async function registerUser(
     throw new Error(data.error || 'تعذر إنشاء الحساب');
   }
   return data.user as User;
+}
+
+export async function loginAsGuest(): Promise<User> {
+  if (isStandaloneMode()) {
+    return localLoginAsGuest();
+  }
+  try {
+    const res = await fetch('/api/auth/guest', { method: 'POST' });
+    if (res.status === 404) {
+      setDetectedStaticExport(true);
+      return localLoginAsGuest();
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'تعذر الدخول كضيف');
+    }
+    return data.user as User;
+  } catch {
+    return localLoginAsGuest();
+  }
 }
 
 export async function getCurrentUser(): Promise<User | null> {

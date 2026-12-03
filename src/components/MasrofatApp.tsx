@@ -531,6 +531,9 @@ export function MasrofatApp() {
 
   const effectiveTab: NavTab = !AI_ENABLED && activeTab === 'assistant' ? 'dashboard' : activeTab;
   const activeNavItem = NAV_ITEMS.find((n) => n.id === effectiveTab) || NAV_ITEMS[0];
+  const isGuestUser = Boolean(
+    user.isGuest || user.email === 'guest@local' || user.email.endsWith('@guest.local')
+  );
 
   return (
     <div className="min-h-dvh flex bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
@@ -562,6 +565,20 @@ export function MasrofatApp() {
 
         <main className="flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
           <div className="max-w-[1440px] mx-auto space-y-5 sm:space-y-6">
+            {isGuestUser && effectiveTab !== 'settings' && (
+              <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--hairline)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[var(--text-secondary)]">
+                  أنت تستخدم <strong className="text-[var(--text-primary)]">حساب ضيف</strong> محفوظاً على هذا الجهاز فقط.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings')}
+                  className="ledger-btn-secondary h-8 px-3 rounded-lg text-xs font-medium"
+                >
+                  ترقية إلى حساب حقيقي
+                </button>
+              </div>
+            )}
             {(effectiveTab === 'dashboard' || effectiveTab === 'ledger') && (
               <SmartInputBar
                 categories={categories}
@@ -657,6 +674,7 @@ export function MasrofatApp() {
                 onDeleteCategory={handleDeleteCategory}
                 onImportBackup={handleImportBackup}
                 onReloadBootstrap={loadBootstrap}
+                user={user}
               />
             )}
           </div>

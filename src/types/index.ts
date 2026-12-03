@@ -13,6 +13,7 @@ export interface User {
   email: string;
   currency: string;
   createdAt: string;
+  isGuest?: boolean;
 }
 
 export interface Session {

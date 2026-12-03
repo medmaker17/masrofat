@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, mapUser, seedUserDefaults } from '@/lib/db';
 import { createSession, hashPassword, setSessionCookie } from '@/lib/auth/session';
+import { verifyEmailDomainHasMx } from '@/lib/auth/email-mx';
 
 export async function POST(request: NextRequest) {
   try {
@@ -20,6 +21,13 @@ export async function POST(request: NextRequest) {
     }
     if (!email || !email.includes('@')) {
       return NextResponse.json({ error: 'البريد الإلكتروني غير صالح.' }, { status: 400 });
+    }
+    const mxCheck = await verifyEmailDomainHasMx(email);
+    if (!mxCheck.valid) {
+      return NextResponse.json(
+        { error: mxCheck.error || 'يرجى إدخال بريد إلكتروني حقيقي.' },
+        { status: 400 }
+      );
     }
     if (password.length < 6) {
       return NextResponse.json({ error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.' }, { status: 400 });

@@ -301,12 +301,17 @@ async function verifyPasswordLocal(password: string, storedHash: string): Promis
 }
 
 function toPublicUser(stored: StoredUser): User {
+  const isGuest =
+    Boolean(stored.isGuest) ||
+    stored.email === 'guest@local' ||
+    stored.email.endsWith('@guest.local');
   return {
     id: stored.id,
     name: stored.name,
     email: stored.email,
     currency: stored.currency,
     createdAt: stored.createdAt,
+    ...(isGuest ? { isGuest: true } : {}),
   };
 }
 
@@ -455,6 +460,53 @@ export async function localLoginExternal(params: {
   vault.currentUserId = user.id;
   await writeVault(vault);
   return toPublicUser(user);
+}
+
+export async function localLoginAsGuest(): Promise<User> {
+  const vault = await readVault();
+  let guest = vault.users.find((u) => u.isGuest || u.email === 'guest@local');
+  if (!guest) {
+    const now = new Date().toISOString();
+    guest = {
+      id: makeId(),
+      name: 'ضيف',
+      email: 'guest@local',
+      passwordHash: '',
+      currency: 'DZD',
+      createdAt: now,
+      isGuest: true,
+    };
+    vault.users.push(guest);
+    seedDefaultsForUser(vault, guest.id, now);
+  }
+  vault.currentUserId = guest.id;
+  await writeVault(vault);
+  return toPublicUser(guest);
+}
+
+export async function localUpgradeGuestToAccount(params: {
+  email: string;
+  name?: string;
+}): Promise<User> {
+  const normalizedEmail = params.email.trim().toLowerCase();
+  if (!normalizedEmail) {
+    throw new Error('البريد الإلكتروني مطلوب');
+  }
+  const vault = await readVault();
+  const current = vault.users.find((u) => u.id === vault.currentUserId);
+  if (
+    current &&
+    (current.isGuest || current.email === 'guest@local' || current.email.endsWith('@guest.local'))
+  ) {
+    current.email = normalizedEmail;
+    if (params.name && params.name.trim()) {
+      current.name = params.name.trim();
+    }
+    current.isGuest = false;
+    await writeVault(vault);
+    return toPublicUser(current);
+  }
+  return localLoginExternal({ email: normalizedEmail, name: params.name, provider: 'cloud' });
 }
 
 export async function localGetCurrentUser(): Promise<User | null> {

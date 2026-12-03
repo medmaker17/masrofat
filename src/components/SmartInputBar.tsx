@@ -5,6 +5,7 @@ import {
   AlertCircle,
   Check,
   Cpu,
+  Loader2,
   Plus,
   Send,
   Sparkles,
@@ -84,6 +85,7 @@ export function SmartInputBar({
 }: SmartInputBarProps) {
   const [text, setText] = useState('');
   const [parsing, setParsing] = useState(false);
+  const [parseElapsedMs, setParseElapsedMs] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rawInput, setRawInput] = useState('');
@@ -122,6 +124,18 @@ export function SmartInputBar({
       active = false;
     };
   }, [isOnline]);
+
+  useEffect(() => {
+    if (!parsing) {
+      setParseElapsedMs(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => {
+      setParseElapsedMs(Date.now() - started);
+    }, 100);
+    return () => clearInterval(timer);
+  }, [parsing]);
 
   const defaultWallet = useMemo(() => {
     return (
@@ -430,10 +444,48 @@ export function SmartInputBar({
             disabled={parsing || !text.trim()}
             className="ledger-btn-primary h-11 px-5 rounded-xl text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50 shrink-0"
           >
-            <Send size={18} strokeWidth={1.5} className="rtl:scale-x-[-1]" />
+            {parsing ? (
+              <Loader2 size={18} strokeWidth={1.5} className="animate-spin" />
+            ) : (
+              <Send size={18} strokeWidth={1.5} className="rtl:scale-x-[-1]" />
+            )}
             <span>{parsing ? 'جاري التحليل' : 'تحليل وإدخال'}</span>
           </button>
         </div>
+
+        {parsing && AI_ENABLED && (
+          <div
+            className="mt-2.5 p-2.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-1.5"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-2 text-[var(--text-primary)]">
+                <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent)]" />
+                <span>
+                  {parseElapsedMs < 700
+                    ? 'جاري تحليل العبارة بالدارجة'
+                    : 'جاري استخراج المبالغ والتصنيفات'}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
+                <span>
+                  {ollamaInfo.available && aiMode !== 'local-only'
+                    ? `Ollama (${ollamaInfo.model})`
+                    : ollamaInfo.embeddedLoaded && aiMode !== 'local-only'
+                      ? 'النموذج المدمج'
+                      : 'محرك الدارجة المحلي'}
+                </span>
+                <bdi dir="ltr" className="font-mono-num">
+                  {(parseElapsedMs / 1000).toFixed(1)}s
+                </bdi>
+              </span>
+            </div>
+            <div className="h-1 w-full rounded-full bg-[var(--bg-raised)] overflow-hidden">
+              <div className="h-full w-2/5 rounded-full bg-[var(--accent)] ai-rail-bar" />
+            </div>
+          </div>
+        )}
 
         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
           <span>أمثلة سريعة:</span>

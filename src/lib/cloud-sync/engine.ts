@@ -211,3 +211,56 @@ export async function revokeLinkedDevice(id: string): Promise<void> {
     throw new Error('تعذر إلغاء ربط الجهاز');
   }
 }
+
+export async function cloudAuthSignup(params: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<{ ok: boolean; needsConfirmation: boolean; email: string }> {
+  const res = await fetch(buildCloudUrl('/cloud/auth'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'signup', ...params }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    ok?: boolean;
+    needsConfirmation?: boolean;
+    email?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'تعذر إنشاء الحساب السحابي');
+  }
+  return {
+    ok: Boolean(data.ok),
+    needsConfirmation: Boolean(data.needsConfirmation ?? true),
+    email: data.email || params.email,
+  };
+}
+
+export async function cloudAuthLogin(params: {
+  email: string;
+  password: string;
+  deviceLabel?: string;
+}): Promise<{
+  user: { id: string; email: string; name: string };
+  deviceToken: string;
+}> {
+  const res = await fetch(buildCloudUrl('/cloud/auth'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'login', ...params }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    user?: { id: string; email: string; name: string };
+    deviceToken?: string;
+  };
+  if (!res.ok || !data.user || !data.deviceToken) {
+    throw new Error(data.error || 'تعذر تسجيل الدخول السحابي');
+  }
+  return {
+    user: data.user,
+    deviceToken: data.deviceToken,
+  };
+}

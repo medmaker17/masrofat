@@ -90,6 +90,7 @@ beforeAll(async () => {
       ...process.env,
       DATABASE_PATH: TEST_DB_PATH,
       NODE_ENV: 'production',
+      SKIP_EMAIL_MX_CHECK: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
