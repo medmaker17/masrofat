@@ -85,6 +85,13 @@ import { SettingsView } from '@/components/SettingsView';
 import { SmartInputBar } from '@/components/SmartInputBar';
 import { TopBar } from '@/components/TopBar';
 
+const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
+  unitMode: 'dzd',
+  privacyHidden: false,
+  eurRateDzd: 245,
+  usdRateDzd: 230,
+};
+
 export function MasrofatApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -98,13 +105,13 @@ export function MasrofatApp() {
   const [userRules, setUserRules] = useState<UserCategoryRule[]>([]);
   const [debts, setDebts] = useState<DebtItem[]>([]);
   const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
-  const [displayPrefs, setDisplayPrefs] = useState<DisplayPrefs>(() => getDisplayPrefs());
+  const [displayPrefs, setDisplayPrefs] = useState<DisplayPrefs>(DEFAULT_DISPLAY_PREFS);
   const [eveningReminderBanner, setEveningReminderBanner] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [period, setPeriod] = useState<PeriodKey>('this_month');
-  const [customFrom, setCustomFrom] = useState(`${getCurrentMonthISO()}-01`);
-  const [customTo, setCustomTo] = useState(new Date().toISOString().slice(0, 10));
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
 
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [isOnline, setIsOnline] = useState(true);
@@ -201,6 +208,9 @@ export function MasrofatApp() {
 
   useEffect(() => {
     setAiEnabled(resolveRuntimeAiEnabled());
+    setDisplayPrefs(getDisplayPrefs());
+    setCustomFrom((prev) => prev || `${getCurrentMonthISO()}-01`);
+    setCustomTo((prev) => prev || getTodayISO());
     const unsubPrefs = subscribeDisplayPrefs(() => {
       setDisplayPrefs(getDisplayPrefs());
     });
@@ -664,7 +674,13 @@ export function MasrofatApp() {
   );
 
   return (
-    <AppLockGate lockTrigger={lockTrigger} onConfigSync={setAppLockEnabled}>
+    <AppLockGate
+      lockTrigger={lockTrigger}
+      onConfigSync={setAppLockEnabled}
+      onUnlocked={() => {
+        loadBootstrap();
+      }}
+    >
       <div className="min-h-dvh flex bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
         <DesktopSidebar
           activeTab={effectiveTab}

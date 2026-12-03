@@ -12,19 +12,25 @@ interface AppLockGateProps {
   children: React.ReactNode;
   lockTrigger?: number;
   onConfigSync?: (enabled: boolean) => void;
+  onUnlocked?: () => void;
 }
 
-export function AppLockGate({ children, lockTrigger = 0, onConfigSync }: AppLockGateProps) {
-  const [isLocked, setIsLocked] = useState<boolean>(() => getAppLockConfig().enabled);
-  const [hasBiometric, setHasBiometric] = useState<boolean>(() => getAppLockConfig().hasBiometric);
+export function AppLockGate({
+  children,
+  lockTrigger = 0,
+  onConfigSync,
+  onUnlocked,
+}: AppLockGateProps) {
+  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [hasBiometric, setHasBiometric] = useState<boolean>(false);
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [lockedUntil, setLockedUntil] = useState<number>(() => getAppLockConfig().lockedUntil);
+  const [lockedUntil, setLockedUntil] = useState<number>(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
 
   const hiddenAtRef = useRef<number | null>(null);
-  const lastActivityRef = useRef<number>(Date.now());
+  const lastActivityRef = useRef<number>(0);
   const bioAttemptedRef = useRef(false);
 
   const triggerBiometric = useCallback(async () => {
@@ -37,14 +43,18 @@ export function AppLockGate({ children, lockTrigger = 0, onConfigSync }: AppLock
         setIsLocked(false);
         setPin('');
         setError(null);
+        lastActivityRef.current = Date.now();
+        onUnlocked?.();
       }
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [onUnlocked]);
 
   useEffect(() => {
+    lastActivityRef.current = Date.now();
     const cfg = getAppLockConfig();
+    setIsLocked(cfg.enabled);
     setHasBiometric(cfg.hasBiometric);
     setLockedUntil(cfg.lockedUntil);
     onConfigSync?.(cfg.enabled);
@@ -139,6 +149,7 @@ export function AppLockGate({ children, lockTrigger = 0, onConfigSync }: AppLock
         setIsLocked(false);
         setPin('');
         lastActivityRef.current = Date.now();
+        onUnlocked?.();
         return;
       }
       if (res.lockedUntil && res.lockedUntil > Date.now()) {
