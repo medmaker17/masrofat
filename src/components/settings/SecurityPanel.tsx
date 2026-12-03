@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Fingerprint, Lock, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Fingerprint, KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { hasAccountE2eePassphrase, setAccountE2eePassphrase } from '@/lib/cloud-sync/engine';
 import type { CloudSyncConfig } from '@/lib/local-runtime/vault';
 import {
   disableAppLock,
@@ -44,6 +45,14 @@ export function SecurityPanel({
   const [lockMessage, setLockMessage] = useState<string | null>(null);
   const [lockError, setLockError] = useState<string | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [e2eeEnabled, setE2eeEnabled] = useState(false);
+  const [e2eePassphrase, setE2eePassphrase] = useState('');
+  const [e2eeBusy, setE2eeBusy] = useState(false);
+  const [e2eeMessage, setE2eeMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setE2eeEnabled(hasAccountE2eePassphrase());
+  }, []);
 
   const isGuestUser = Boolean(
     user?.isGuest || user?.email === 'guest@local' || user?.email?.endsWith('@guest.local')
@@ -107,6 +116,33 @@ export function SecurityPanel({
       setLockError(err instanceof Error ? err.message : 'تعذر تفعيل البصمة');
     } finally {
       setLockBusy(false);
+    }
+  }
+
+  async function handleEnableE2ee(e: React.FormEvent) {
+    e.preventDefault();
+    if (!e2eePassphrase.trim()) return;
+    setE2eeBusy(true);
+    setE2eeMessage(null);
+    try {
+      await setAccountE2eePassphrase(e2eePassphrase);
+      setE2eeEnabled(hasAccountE2eePassphrase());
+      setE2eePassphrase('');
+      setE2eeMessage('تم تفعيل تشفير المزامنة السحابية بعبارة مرور خاصة');
+    } finally {
+      setE2eeBusy(false);
+    }
+  }
+
+  async function handleDisableE2ee() {
+    setE2eeBusy(true);
+    setE2eeMessage(null);
+    try {
+      await setAccountE2eePassphrase(null);
+      setE2eeEnabled(hasAccountE2eePassphrase());
+      setE2eeMessage('تم إلغاء عبارة التشفير الخاصة بالمزامنة السحابية');
+    } finally {
+      setE2eeBusy(false);
     }
   }
 
@@ -316,6 +352,71 @@ export function SecurityPanel({
         {lockError && (
           <div className="p-2.5 rounded-lg bg-[var(--negative-soft)] text-[var(--negative)] text-xs">
             {lockError}
+          </div>
+        )}
+      </section>
+
+      <section className="ledger-card rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound size={18} strokeWidth={1.5} className="text-[var(--accent)]" />
+            <h2 className="text-base font-medium text-[var(--text-primary)]">
+              التشفير الطرفي للمزامنة السحابية (Account E2EE)
+            </h2>
+          </div>
+          <span
+            className={`text-xs px-2.5 py-1 rounded-md ${
+              e2eeEnabled
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'bg-[var(--bg-raised)] text-[var(--text-muted)]'
+            }`}
+          >
+            {e2eeEnabled ? 'مفعّل' : 'غير مفعّل'}
+          </span>
+        </div>
+        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+          عند تفعيل عبارة المرور الخاصة، يتم تشفير بيانات المزامنة محلياً قبل إرسالها إلى الخادم السحابي بحيث لا يمكن لأي جهة قراءتها دون هذه العبارة.
+        </p>
+
+        {!e2eeEnabled ? (
+          <form onSubmit={handleEnableE2ee} className="flex flex-wrap gap-2">
+            <input
+              type="password"
+              dir="ltr"
+              minLength={6}
+              required
+              value={e2eePassphrase}
+              onChange={(e) => setE2eePassphrase(e.target.value)}
+              placeholder="عبارة مرور التشفير (6 أحرف على الأقل)"
+              className="ledger-input flex-1 min-w-[200px] h-9 px-3 rounded-lg text-xs"
+            />
+            <button
+              type="submit"
+              disabled={e2eeBusy || e2eePassphrase.trim().length < 6}
+              className="ledger-btn-primary h-9 px-4 rounded-lg text-xs font-medium disabled:opacity-50"
+            >
+              تفعيل E2EE
+            </button>
+          </form>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)]">
+            <span className="text-xs text-[var(--text-secondary)]">
+              عبارة التشفير الطرفي محفوظة محلياً ومفعّلة للمزامنة السحابية.
+            </span>
+            <button
+              type="button"
+              disabled={e2eeBusy}
+              onClick={handleDisableE2ee}
+              className="h-8 px-3 rounded-lg text-xs font-medium border border-[var(--hairline)] text-[var(--negative)] hover:bg-[var(--negative-soft)] transition-colors disabled:opacity-50"
+            >
+              تعطيل E2EE
+            </button>
+          </div>
+        )}
+
+        {e2eeMessage && (
+          <div className="p-2.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs">
+            {e2eeMessage}
           </div>
         )}
       </section>

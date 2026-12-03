@@ -1,9 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { KeyRound, Lock, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import type { CloudSyncConfig } from '@/lib/local-runtime/vault';
 import type { getAppLockConfig } from '@/lib/security/app-lock';
+import { isVaultEncryptedAtRest } from '@/lib/security/vault-crypto';
 
 type AppLockConfig = ReturnType<typeof getAppLockConfig>;
 
@@ -20,6 +21,12 @@ export function SecurityStatusCard({
   linkedDevicesCount,
   isOnline,
 }: SecurityStatusCardProps) {
+  const [vaultEncrypted, setVaultEncrypted] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    setVaultEncrypted(isVaultEncryptedAtRest());
+  }, []);
+
   const syncModeLabel =
     syncCfg.mode === 'chain'
       ? 'سلسلة مشفّرة (24 كلمة)'
@@ -44,7 +51,7 @@ export function SecurityStatusCard({
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
           <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-          <span>حماية محلية نشطة</span>
+          <span>{vaultEncrypted === false ? 'حماية قياسية' : 'حماية محلية نشطة'}</span>
         </span>
       </div>
 
@@ -55,10 +62,16 @@ export function SecurityStatusCard({
             <span>الخزنة المحلية</span>
           </div>
           <div className="text-sm font-medium text-[var(--text-primary)]">
-            مشفّرة (<bdi dir="ltr" className="font-mono-num">AES-GCM</bdi>)
+            {vaultEncrypted === false ? (
+              'غير مشفّرة بالكامل'
+            ) : (
+              <>
+                مشفّرة (<bdi dir="ltr" className="font-mono-num">AES-GCM</bdi>)
+              </>
+            )}
           </div>
           <div className="text-[11px] text-[var(--text-muted)]">
-            مفتاح غير قابل للاستخراج
+            {vaultEncrypted === false ? 'تصفح بدون مفتاح تشفير محلي' : 'مفتاح غير قابل للاستخراج'}
           </div>
         </div>
 
