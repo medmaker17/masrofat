@@ -62,6 +62,7 @@ import type {
 } from '@/types';
 import { AiAssistantView } from '@/components/AiAssistantView';
 import { AppLockGate } from '@/components/AppLockGate';
+import { isVaultKeyUnlocked } from '@/lib/security/vault-crypto';
 import { AuthScreen } from '@/components/AuthScreen';
 import { BudgetsView } from '@/components/BudgetsView';
 import { DashboardView } from '@/components/DashboardView';
@@ -139,6 +140,10 @@ export function MasrofatApp() {
 
   const loadBootstrap = useCallback(async () => {
     try {
+      if (!isVaultKeyUnlocked()) {
+        setAuthChecked(true);
+        return;
+      }
       const { data } = await getBootstrapData();
       if (!data) {
         setUser(null);
@@ -646,42 +651,33 @@ export function MasrofatApp() {
     triggerCloudSyncAfterMutation();
   }
 
-  if (!authChecked) {
-    return (
-      <div className="min-h-dvh flex items-center justify-center bg-[var(--bg-page)] text-[var(--text-muted)] text-sm">
-        جاري التحميل
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <AuthScreen
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onSuccess={(loggedInUser) => {
-          setUser(loggedInUser);
-          loadBootstrap();
-        }}
-      />
-    );
-  }
-
   const effectiveTab: NavTab = !aiEnabled && activeTab === 'assistant' ? 'dashboard' : activeTab;
   const activeNavItem = NAV_ITEMS.find((n) => n.id === effectiveTab) || NAV_ITEMS[0];
   const isGuestUser = Boolean(
-    user.isGuest || user.email === 'guest@local' || user.email.endsWith('@guest.local')
+    user && (user.isGuest || user.email === 'guest@local' || user.email.endsWith('@guest.local'))
   );
 
   return (
     <AppLockGate
       lockTrigger={lockTrigger}
       onConfigSync={setAppLockEnabled}
-      onUnlocked={() => {
-        loadBootstrap();
-      }}
+      onUnlocked={loadBootstrap}
     >
-      <div className="min-h-dvh flex bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
+      {!authChecked ? (
+        <div className="min-h-dvh flex items-center justify-center bg-[var(--bg-page)] text-[var(--text-muted)] text-sm">
+          جاري التحميل
+        </div>
+      ) : !user ? (
+        <AuthScreen
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onSuccess={(loggedInUser) => {
+            setUser(loggedInUser);
+            loadBootstrap();
+          }}
+        />
+      ) : (
+        <div className="min-h-dvh flex bg-[var(--bg-page)] text-[var(--text-primary)] overflow-x-hidden">
         <DesktopSidebar
           activeTab={effectiveTab}
           onSelectTab={setActiveTab}
@@ -882,7 +878,8 @@ export function MasrofatApp() {
         outings={outings}
         onSave={(item) => handleSaveTransactions([item], [])}
       />
-    </div>
+        </div>
+      )}
     </AppLockGate>
   );
 }

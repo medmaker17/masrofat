@@ -95,7 +95,13 @@ export function SettingsView({
   user,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>('security');
-  const [lockCfg, setLockCfg] = useState<AppLockConfig>(() => getAppLockConfig());
+  const [lockCfg, setLockCfg] = useState<AppLockConfig>({
+    enabled: false,
+    autoLockMinutes: 1,
+    hasBiometric: false,
+    lockedUntil: 0,
+    failedAttempts: 0,
+  });
   const [bioSupported, setBioSupported] = useState(false);
   const [syncCfg, setSyncCfg] = useState<CloudSyncConfig>({ mode: 'off' });
   const [linkedDevices, setLinkedDevices] = useState<LinkedDeviceInfo[]>([]);
@@ -112,6 +118,7 @@ export function SettingsView({
   }, [isOnline]);
 
   useEffect(() => {
+    setLockCfg(getAppLockConfig());
     let active = true;
     isPlatformBiometricSupported()
       .then((ok) => {
@@ -157,7 +164,7 @@ export function SettingsView({
     <div className="space-y-5">
       <nav
         aria-label="أقسام الإعدادات"
-        className="flex items-center gap-1 overflow-x-auto border-b border-[var(--hairline)] pb-px"
+        className="flex flex-wrap items-center gap-1 border-b border-[var(--hairline)] pb-px"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;

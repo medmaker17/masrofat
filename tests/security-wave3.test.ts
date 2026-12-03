@@ -38,6 +38,10 @@ import {
   wrapDekWithPin,
   type EncryptedVaultEnvelope,
 } from '../src/lib/security/vault-crypto';
+import {
+  setupAppLockPin,
+  verifyAppLockPin,
+} from '../src/lib/security/app-lock';
 import { verifySameOrigin } from '../src/lib/auth/csrf';
 import { parseAndValidateImport } from '../src/lib/offline/backup';
 import {
@@ -255,5 +259,22 @@ describe('Wave 3 Security, Vault Encryption, CSRF & Backup Restoration', () => {
   it('netlify.toml: Permissions-Policy includes microphone=(self)', () => {
     const toml = fs.readFileSync(path.resolve(process.cwd(), 'netlify.toml'), 'utf8');
     expect(toml).toMatch(/Permissions-Policy\s*=\s*"[^"]*microphone=\(self\)/);
+  });
+
+  it('app-lock + vault regression: PIN lock/unlock preserves user data and unlocks vault cleanly', async () => {
+    await localRegister('سارة', 'sara@masrofat.dz', 'Password123!');
+    await setupAppLockPin('1234', 1);
+
+    lockVaultMemoryKey();
+    expect(isVaultKeyUnlocked()).toBe(false);
+
+    const unlockRes = await verifyAppLockPin('1234');
+    expect(unlockRes.ok).toBe(true);
+    expect(isVaultKeyUnlocked()).toBe(true);
+
+    const boot = await localGetBootstrap();
+    expect(boot).not.toBeNull();
+    expect(boot?.user.email).toBe('sara@masrofat.dz');
+    expect(boot?.wallets.some((w) => w.name === 'الكاش')).toBe(true);
   });
 });

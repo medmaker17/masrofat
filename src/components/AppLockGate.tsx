@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Fingerprint, Lock, ShieldCheck } from 'lucide-react';
 import {
   getAppLockConfig,
+  lockAppNow,
   verifyAppLockPin,
   verifyBiometricUnlock,
 } from '@/lib/security/app-lock';
@@ -32,6 +33,10 @@ export function AppLockGate({
   const hiddenAtRef = useRef<number | null>(null);
   const lastActivityRef = useRef<number>(0);
   const bioAttemptedRef = useRef(false);
+  const onConfigSyncRef = useRef(onConfigSync);
+  onConfigSyncRef.current = onConfigSync;
+  const onUnlockedRef = useRef(onUnlocked);
+  onUnlockedRef.current = onUnlocked;
 
   const triggerBiometric = useCallback(async () => {
     const cfg = getAppLockConfig();
@@ -44,12 +49,12 @@ export function AppLockGate({
         setPin('');
         setError(null);
         lastActivityRef.current = Date.now();
-        onUnlocked?.();
+        onUnlockedRef.current?.();
       }
     } finally {
       setBusy(false);
     }
-  }, [onUnlocked]);
+  }, []);
 
   useEffect(() => {
     lastActivityRef.current = Date.now();
@@ -57,17 +62,19 @@ export function AppLockGate({
     setIsLocked(cfg.enabled);
     setHasBiometric(cfg.hasBiometric);
     setLockedUntil(cfg.lockedUntil);
-    onConfigSync?.(cfg.enabled);
+    onConfigSyncRef.current?.(cfg.enabled);
     if (cfg.enabled && cfg.hasBiometric && !bioAttemptedRef.current) {
       bioAttemptedRef.current = true;
       triggerBiometric();
     }
-  }, [onConfigSync, triggerBiometric]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (lockTrigger > 0) {
       const cfg = getAppLockConfig();
       if (cfg.enabled) {
+        lockAppNow();
         setIsLocked(true);
         setHasBiometric(cfg.hasBiometric);
         setPin('');
@@ -100,17 +107,19 @@ export function AppLockGate({
     };
     const onVisibility = () => {
       const cfg = getAppLockConfig();
-      onConfigSync?.(cfg.enabled);
+      onConfigSyncRef.current?.(cfg.enabled);
       if (!cfg.enabled) return;
       if (document.visibilityState === 'hidden') {
         hiddenAtRef.current = Date.now();
         if (cfg.autoLockMinutes === 0) {
+          lockAppNow();
           setIsLocked(true);
         }
       } else if (document.visibilityState === 'visible') {
         const hiddenMs = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
         hiddenAtRef.current = null;
         if (cfg.autoLockMinutes === 0 || hiddenMs >= cfg.autoLockMinutes * 60_000) {
+          lockAppNow();
           setIsLocked(true);
           setHasBiometric(cfg.hasBiometric);
         }
@@ -119,9 +128,10 @@ export function AppLockGate({
 
     const idleTimer = setInterval(() => {
       const cfg = getAppLockConfig();
-      onConfigSync?.(cfg.enabled);
+      onConfigSyncRef.current?.(cfg.enabled);
       if (!cfg.enabled || cfg.autoLockMinutes <= 0) return;
       if (Date.now() - lastActivityRef.current >= cfg.autoLockMinutes * 60_000) {
+        lockAppNow();
         setIsLocked(true);
         setHasBiometric(cfg.hasBiometric);
       }
@@ -136,7 +146,7 @@ export function AppLockGate({
       window.removeEventListener('keydown', touch);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [onConfigSync]);
+  }, []);
 
   async function handlePinSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -149,7 +159,7 @@ export function AppLockGate({
         setIsLocked(false);
         setPin('');
         lastActivityRef.current = Date.now();
-        onUnlocked?.();
+        onUnlockedRef.current?.();
         return;
       }
       if (res.lockedUntil && res.lockedUntil > Date.now()) {
