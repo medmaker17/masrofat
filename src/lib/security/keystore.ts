@@ -145,3 +145,38 @@ export async function unsealLocalSecret(value?: string): Promise<string | undefi
     return undefined;
   }
 }
+
+export async function wrapRawKeyWithMaster(rawKeyBytes: Uint8Array): Promise<string> {
+  if (!hasBrowserKeystore()) {
+    throw new Error('Browser keystore is unavailable');
+  }
+  const key = await getOrCreateMasterKey();
+  const iv = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(iv);
+  const encrypted = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    key,
+    rawKeyBytes as BufferSource
+  );
+  return `${bytesToBase64(iv)}:${bytesToBase64(new Uint8Array(encrypted))}`;
+}
+
+export async function unwrapRawKeyWithMaster(wrapped: string): Promise<Uint8Array | null> {
+  if (!hasBrowserKeystore() || !wrapped) return null;
+  const colonIdx = wrapped.indexOf(':');
+  if (colonIdx <= 0) return null;
+
+  try {
+    const key = await getOrCreateMasterKey();
+    const iv = base64ToBytes(wrapped.slice(0, colonIdx));
+    const ct = base64ToBytes(wrapped.slice(colonIdx + 1));
+    const decrypted = await globalThis.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      ct as BufferSource
+    );
+    return new Uint8Array(decrypted);
+  } catch {
+    return null;
+  }
+}
