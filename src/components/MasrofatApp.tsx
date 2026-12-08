@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { registerOnlineSyncListener } from '@/lib/offline/sync-queue';
 import { AI_ENABLED, resolveRuntimeAiEnabled } from '@/lib/variant';
 import { normalizeSyncPhrase, validateSyncPhrase } from '@/lib/cloud-sync/chain';
@@ -12,17 +12,28 @@ import {
   localGetSyncConfig,
   localLoginExternal,
   localSetSyncConfig,
+  type CreateHabitInput,
+  type CreateProjectInput,
+  type CreateTaskInput,
+  type LogFocusSessionInput,
 } from '@/lib/local-runtime/vault';
 import {
   contributeSavingsGoal,
   createCategory,
   createDebt,
+  createLifeHabit,
+  createLifeProject,
+  createLifeTask,
   createOuting,
   createRecurring,
   createSavingsGoal,
   createWallet,
   deleteCategory,
   deleteDebt,
+  deleteFocusSession,
+  deleteLifeHabit,
+  deleteLifeProject,
+  deleteLifeTask,
   deleteOuting,
   deleteRecurring,
   deleteSavingsGoal,
@@ -32,13 +43,18 @@ import {
   getPendingSyncCount,
   importBackup,
   isStandaloneMode,
+  logFocusSession,
   logoutUser,
   processDueRecurring,
   recordDebtPayment,
   saveBudget,
   saveTransactions,
   syncPendingMutations,
+  toggleLifeHabitDate,
+  toggleLifeTask,
   toggleRecurring,
+  updateLifeProject,
+  updateLifeTask,
   updateOuting,
   updateTransaction,
 } from '@/lib/local-runtime/client';
@@ -48,6 +64,10 @@ import type {
   CategoryType,
   DebtDirection,
   DebtItem,
+  FocusSession,
+  LifeHabit,
+  LifeProject,
+  LifeTask,
   Outing,
   RecurringExpense,
   RecurringFrequency,
@@ -64,9 +84,8 @@ import { AiAssistantView } from '@/components/AiAssistantView';
 import { AppLockGate } from '@/components/AppLockGate';
 import { isVaultKeyUnlocked } from '@/lib/security/vault-crypto';
 import { AuthScreen } from '@/components/AuthScreen';
-import { BudgetsView } from '@/components/BudgetsView';
-import { DashboardView } from '@/components/DashboardView';
-import { DebtsGoalsView } from '@/components/DebtsGoalsView';
+import { CommandTerminalModal } from '@/components/CommandTerminalModal';
+import { CostGuardView } from '@/components/CostGuardView';
 import {
   computePeriodRange,
   getCurrentMonthISO,
@@ -77,13 +96,15 @@ import {
   type DisplayPrefs,
   type PeriodKey,
 } from '@/components/format';
+import { FinanceHubView } from '@/components/life/FinanceHubView';
+import { HabitsFocusView } from '@/components/life/HabitsFocusView';
+import { LifeDashboardView } from '@/components/life/LifeDashboardView';
+import { ProjectsView } from '@/components/life/ProjectsView';
+import { TodoBestView } from '@/components/life/TodoBestView';
 import { checkEveningExpenseReminder } from '@/lib/notifications/reminders';
-import { LedgerView } from '@/components/LedgerView';
 import { DesktopSidebar, MobileBottomNav, NAV_ITEMS, type NavTab } from '@/components/Navigation';
-import { OutingsView } from '@/components/OutingsView';
 import { QuickAddModal } from '@/components/QuickAddModal';
 import { SettingsView } from '@/components/SettingsView';
-import { SmartInputBar } from '@/components/SmartInputBar';
 import { TopBar } from '@/components/TopBar';
 
 const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
@@ -106,10 +127,14 @@ export function MasrofatApp() {
   const [userRules, setUserRules] = useState<UserCategoryRule[]>([]);
   const [debts, setDebts] = useState<DebtItem[]>([]);
   const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
+  const [tasks, setTasks] = useState<LifeTask[]>([]);
+  const [habits, setHabits] = useState<LifeHabit[]>([]);
+  const [projects, setProjects] = useState<LifeProject[]>([]);
+  const [focusSessions, setFocusSessions] = useState<FocusSession[]>([]);
   const [displayPrefs, setDisplayPrefs] = useState<DisplayPrefs>(DEFAULT_DISPLAY_PREFS);
   const [eveningReminderBanner, setEveningReminderBanner] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavTab>('today');
   const [period, setPeriod] = useState<PeriodKey>('this_month');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
@@ -120,9 +145,12 @@ export function MasrofatApp() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [cloudSyncLabel, setCloudSyncLabel] = useState<string | undefined>(undefined);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const [aiEnabled, setAiEnabled] = useState<boolean>(AI_ENABLED);
   const [lockTrigger, setLockTrigger] = useState(0);
   const [appLockEnabled, setAppLockEnabled] = useState(false);
+  const lastSyncAtRef = useRef<number>(0);
 
   const periodRange = useMemo(
     () => computePeriodRange(period, customFrom, customTo),
@@ -160,6 +188,10 @@ export function MasrofatApp() {
       setUserRules(data.userCategoryRules || []);
       setDebts(data.debts || []);
       setSavingsGoals(data.savingsGoals || []);
+      setTasks(data.tasks || []);
+      setHabits(data.habits || []);
+      setProjects(data.projects || []);
+      setFocusSessions(data.focusSessions || []);
       const todayISO = getTodayISO();
       const hasExpenseToday = data.transactions.some(
         (tx) => tx.type === 'expense' && tx.date === todayISO
@@ -220,6 +252,11 @@ export function MasrofatApp() {
       setDisplayPrefs(getDisplayPrefs());
     });
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setTerminalOpen((prev) => !prev);
+        return;
+      }
       if (e.altKey && (e.key === 'h' || e.key === 'H')) {
         e.preventDefault();
         const current = getDisplayPrefs();
@@ -308,28 +345,38 @@ export function MasrofatApp() {
       }
     })();
 
-    const syncInterval = setInterval(() => {
-      if (
-        isStandaloneMode() &&
-        isCloudSyncConfigured() &&
-        isBrowserOnline()
-      ) {
-        localGetSyncConfig().then((cfg) => {
-          if (cfg.mode !== 'off') {
-            syncNow()
-              .then((res) => {
-                setCloudSyncLabel(res.error ? 'تعذرت المزامنة' : 'متزامن');
-                if (res.pulled > 0) loadBootstrap();
-              })
-              .catch(() => undefined);
-          }
-        });
+    const maybeThrottledSync = () => {
+      if (!isStandaloneMode() || !isCloudSyncConfigured() || !isBrowserOnline()) return;
+      if (Date.now() - lastSyncAtRef.current < 5 * 60_000) return;
+      localGetSyncConfig().then((cfg) => {
+        if (cfg.mode !== 'off') {
+          lastSyncAtRef.current = Date.now();
+          syncNow()
+            .then((res) => {
+              setCloudSyncLabel(res.error ? 'تعذرت المزامنة' : 'متزامن');
+              if (res.pulled > 0) loadBootstrap();
+            })
+            .catch(() => undefined);
+        }
+      });
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        maybeThrottledSync();
       }
-    }, 60_000);
+    };
+    const onOnlineSyncCheck = () => {
+      maybeThrottledSync();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnlineSyncCheck);
 
     return () => {
       active = false;
-      clearInterval(syncInterval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnlineSyncCheck);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('keydown', onKeyDown);
@@ -651,7 +698,86 @@ export function MasrofatApp() {
     triggerCloudSyncAfterMutation();
   }
 
-  const effectiveTab: NavTab = !aiEnabled && activeTab === 'assistant' ? 'dashboard' : activeTab;
+  // Life OS handlers
+  async function handleCreateTask(payload: CreateTaskInput) {
+    await createLifeTask(payload);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleUpdateTask(
+    id: string,
+    patch: Partial<Omit<LifeTask, 'id' | 'userId' | 'createdAt' | 'updatedAt'>>
+  ) {
+    await updateLifeTask(id, patch);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleToggleTask(id: string) {
+    await toggleLifeTask(id);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleDeleteTask(id: string) {
+    await deleteLifeTask(id);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleCreateHabit(payload: CreateHabitInput) {
+    await createLifeHabit(payload);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleToggleHabitDate(id: string, dateISO: string) {
+    await toggleLifeHabitDate(id, dateISO);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleDeleteHabit(id: string) {
+    await deleteLifeHabit(id);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleCreateProject(payload: CreateProjectInput) {
+    await createLifeProject(payload);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleUpdateProject(
+    id: string,
+    patch: Partial<Omit<LifeProject, 'id' | 'userId' | 'createdAt' | 'updatedAt'>>
+  ) {
+    await updateLifeProject(id, patch);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleDeleteProject(id: string) {
+    await deleteLifeProject(id);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleLogFocusSession(payload: LogFocusSessionInput) {
+    await logFocusSession(payload);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  async function handleDeleteFocusSession(id: string) {
+    await deleteFocusSession(id);
+    await loadBootstrap();
+    triggerCloudSyncAfterMutation();
+  }
+
+  const effectiveTab: NavTab = !aiEnabled && activeTab === 'assistant' ? 'today' : activeTab;
   const activeNavItem = NAV_ITEMS.find((n) => n.id === effectiveTab) || NAV_ITEMS[0];
   const isGuestUser = Boolean(
     user && (user.isGuest || user.email === 'guest@local' || user.email.endsWith('@guest.local'))
@@ -715,6 +841,7 @@ export function MasrofatApp() {
             onTogglePrivacy={() =>
               updateDisplayPrefs({ privacyHidden: !displayPrefs.privacyHidden })
             }
+            onOpenTerminal={() => setTerminalOpen(true)}
           />
 
         <main className="flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
@@ -747,29 +874,99 @@ export function MasrofatApp() {
                 </button>
               </div>
             )}
-            {(effectiveTab === 'dashboard' || effectiveTab === 'ledger') && (
-              <SmartInputBar
-                categories={categories}
-                wallets={wallets}
-                outings={outings}
-                userRules={userRules}
-                isOnline={isOnline}
-                aiEnabled={aiEnabled}
-                onSaveItems={handleSaveTransactions}
+            {effectiveTab === 'today' && (
+              <LifeDashboardView
+                userName={user.name}
+                tasks={tasks}
+                habits={habits}
+                projects={projects}
+                focusSessions={focusSessions}
+                onCreateTask={handleCreateTask}
+                onToggleTask={handleToggleTask}
+                onCreateHabit={handleCreateHabit}
+                onToggleHabitDate={handleToggleHabitDate}
+                onNavigate={setActiveTab}
+                onOpenTerminal={() => setTerminalOpen(true)}
+                onStartFocusTask={(taskId) => {
+                  setFocusTaskId(taskId ?? null);
+                  setActiveTab('habits');
+                }}
               />
             )}
 
-            {effectiveTab === 'dashboard' && (
-              <DashboardView
+            {effectiveTab === 'todo' && (
+              <TodoBestView
+                tasks={tasks}
+                projects={projects}
+                onCreateTask={handleCreateTask}
+                onUpdateTask={handleUpdateTask}
+                onToggleTask={handleToggleTask}
+                onDeleteTask={handleDeleteTask}
+                onStartFocusTask={(taskId) => {
+                  setFocusTaskId(taskId);
+                  setActiveTab('habits');
+                }}
+              />
+            )}
+
+            {effectiveTab === 'habits' && (
+              <HabitsFocusView
+                habits={habits}
+                tasks={tasks}
+                focusSessions={focusSessions}
+                initialFocusTaskId={focusTaskId}
+                onCreateHabit={handleCreateHabit}
+                onToggleHabitDate={handleToggleHabitDate}
+                onDeleteHabit={handleDeleteHabit}
+                onLogFocusSession={handleLogFocusSession}
+                onDeleteFocusSession={handleDeleteFocusSession}
+              />
+            )}
+
+            {effectiveTab === 'projects' && (
+              <ProjectsView
+                projects={projects}
+                tasks={tasks}
+                onCreateProject={handleCreateProject}
+                onUpdateProject={handleUpdateProject}
+                onDeleteProject={handleDeleteProject}
+              />
+            )}
+
+            {effectiveTab === 'cost-guard' && <CostGuardView />}
+
+            {effectiveTab === 'finance' && (
+              <FinanceHubView
+                userName={user.name}
                 wallets={wallets}
                 categories={categories}
                 transactions={transactions}
                 budgets={budgets}
                 outings={outings}
+                recurringExpenses={recurringExpenses}
+                userRules={userRules}
+                debts={debts}
+                savingsGoals={savingsGoals}
                 periodRange={periodRange}
-                onNavigateLedger={() => setActiveTab('ledger')}
-                onNavigateBudgets={() => setActiveTab('budgets')}
-                userName={user.name}
+                isOnline={isOnline}
+                aiEnabled={aiEnabled}
+                onSaveTransactions={handleSaveTransactions}
+                onUpdateTransaction={handleUpdateTransaction}
+                onDeleteTransaction={handleDeleteTransaction}
+                onCreateOuting={handleCreateOuting}
+                onUpdateOuting={handleUpdateOuting}
+                onDeleteOuting={handleDeleteOuting}
+                onSaveBudget={handleSaveBudget}
+                onCreateRecurring={handleCreateRecurring}
+                onToggleRecurring={handleToggleRecurring}
+                onDeleteRecurring={handleDeleteRecurring}
+                onProcessDueRecurring={handleProcessDueRecurring}
+                onCreateDebt={handleCreateDebt}
+                onRecordDebtPayment={handleRecordDebtPayment}
+                onDeleteDebt={handleDeleteDebt}
+                onCreateGoal={handleCreateGoal}
+                onContributeGoal={handleContributeGoal}
+                onDeleteGoal={handleDeleteGoal}
               />
             )}
 
@@ -781,63 +978,6 @@ export function MasrofatApp() {
                 budgets={budgets}
                 outings={outings}
                 isOnline={isOnline}
-              />
-            )}
-
-            {effectiveTab === 'outings' && (
-              <OutingsView
-                outings={outings}
-                transactions={transactions}
-                categories={categories}
-                wallets={wallets}
-                onCreateOuting={handleCreateOuting}
-                onUpdateOuting={handleUpdateOuting}
-                onDeleteOuting={handleDeleteOuting}
-                onAddOutingExpense={(item) =>
-                  handleSaveTransactions([{ ...item, toWalletId: null }], [])
-                }
-              />
-            )}
-
-            {effectiveTab === 'budgets' && (
-              <BudgetsView
-                month={periodRange.month}
-                budgets={budgets}
-                categories={categories}
-                wallets={wallets}
-                recurringExpenses={recurringExpenses}
-                onSaveBudget={handleSaveBudget}
-                onCreateRecurring={handleCreateRecurring}
-                onToggleRecurring={handleToggleRecurring}
-                onDeleteRecurring={handleDeleteRecurring}
-                onProcessDueRecurring={handleProcessDueRecurring}
-              />
-            )}
-
-            {effectiveTab === 'debts' && (
-              <DebtsGoalsView
-                debts={debts}
-                savingsGoals={savingsGoals}
-                wallets={wallets}
-                onCreateDebt={handleCreateDebt}
-                onRecordDebtPayment={handleRecordDebtPayment}
-                onDeleteDebt={handleDeleteDebt}
-                onCreateGoal={handleCreateGoal}
-                onContributeGoal={handleContributeGoal}
-                onDeleteGoal={handleDeleteGoal}
-              />
-            )}
-
-            {effectiveTab === 'ledger' && (
-              <LedgerView
-                transactions={transactions}
-                categories={categories}
-                wallets={wallets}
-                outings={outings}
-                recurringExpenses={recurringExpenses}
-                periodRange={periodRange}
-                onUpdateTransaction={handleUpdateTransaction}
-                onDeleteTransaction={handleDeleteTransaction}
               />
             )}
 
@@ -877,6 +1017,23 @@ export function MasrofatApp() {
         wallets={wallets}
         outings={outings}
         onSave={(item) => handleSaveTransactions([item], [])}
+      />
+
+      <CommandTerminalModal
+        open={terminalOpen}
+        onClose={() => setTerminalOpen(false)}
+        tasks={tasks}
+        habits={habits}
+        onCreateTask={handleCreateTask}
+        onToggleTask={handleToggleTask}
+        onCreateHabit={handleCreateHabit}
+        onToggleHabitDate={handleToggleHabitDate}
+        onLogFocusSession={handleLogFocusSession}
+        onNavigate={setActiveTab}
+        onToggleTheme={toggleTheme}
+        onTogglePrivacy={() =>
+          updateDisplayPrefs({ privacyHidden: !displayPrefs.privacyHidden })
+        }
       />
         </div>
       )}

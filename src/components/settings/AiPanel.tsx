@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Cpu } from 'lucide-react';
+import { AlertTriangle, Cpu } from 'lucide-react';
 import { loadEmbeddedModel, unloadEmbeddedModel } from '@/lib/ai/embedded-llm';
-import type { AIMode, AIProviderPref } from '@/lib/ai/ollama-provider';
+import {
+  isPaidCloudOllamaTarget,
+  type AIMode,
+  type AIProviderPref,
+} from '@/lib/ai/ollama-provider';
 import {
   getAiStatus,
   getSavedAiPrefs,
@@ -254,6 +258,19 @@ export function AiPanel({ isOnline }: AiPanelProps) {
             />
           </div>
         </div>
+        {(() => {
+          const check = isPaidCloudOllamaTarget(ollamaUrl, preferredModel);
+          if (!check.risky) return null;
+          return (
+            <div className="p-3 rounded-xl bg-[var(--warning-soft)] border border-[var(--warning)]/30 flex items-start gap-2.5 text-xs text-[var(--warning)]">
+              <AlertTriangle size={16} strokeWidth={1.5} className="shrink-0 mt-0.5" />
+              <div>
+                <div className="font-medium">تحذير تكلفة</div>
+                <p className="text-[var(--text-secondary)] mt-0.5">{check.reason}</p>
+              </div>
+            </div>
+          );
+        })()}
         <p className="text-[11px] text-[var(--text-muted)]">
           عند تشغيل Ollama على المتصفح، تأكد من تفعيل <bdi dir="ltr" className="font-mono-num">OLLAMA_ORIGINS=*</bdi>.
         </p>

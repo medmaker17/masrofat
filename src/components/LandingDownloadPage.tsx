@@ -23,7 +23,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { APP_VERSION } from '@/lib/variant';
-import { parseDarijaTransaction } from '@/lib/ai/darija-engine';
+import { parseLifeInput } from '@/lib/ai/life-parser';
 import { isCloudOrigin } from '@/lib/cloud-sync/config';
 import { handleIdentityCallback } from '@/lib/cloud-sync/identity';
 
@@ -266,12 +266,12 @@ export function LandingDownloadPage() {
   const [releases, setReleases] = useState<ReleasesMeta>(FALLBACK_RELEASES);
   const [copiedId, setCopiedId] = useState<PlatformId | null>(null);
   const [githubRepo, setGithubRepo] = useState<string>(DEFAULT_GITHUB_REPO);
-  const [demoInput, setDemoInput] = useState('250 دج قهوة و 1500 دج بنزين و 45000 دج راتب');
+  const [demoInput, setDemoInput] = useState('راجع عرض المشروع غدوة !عاجل 45د #عمل');
 
   const demoParsed = useMemo(() => {
     const clean = demoInput.trim();
-    if (!clean) return [];
-    return parseDarijaTransaction(clean).items;
+    if (!clean) return null;
+    return parseLifeInput(clean);
   }, [demoInput]);
 
   useEffect(() => {
@@ -393,20 +393,52 @@ export function LandingDownloadPage() {
 
       if (repo) {
         try {
-          const ghRes = await fetch(
-            `https://api.github.com/repos/${repo}/releases/latest`,
-            { headers: { Accept: 'application/vnd.github+json' } }
-          );
-          if (ghRes.ok) {
-            const ghData = (await ghRes.json()) as {
-              tag_name?: string;
-              published_at?: string;
-              assets?: Array<{
-                name: string;
-                browser_download_url: string;
-                size: number;
-              }>;
-            };
+          interface GhLatestPayload {
+            tag_name?: string;
+            published_at?: string;
+            assets?: Array<{
+              name: string;
+              browser_download_url: string;
+              size: number;
+            }>;
+          }
+          const cacheKey = `liferegonize_gh_release_cache_${repo}`;
+          let ghData: GhLatestPayload | null = null;
+
+          try {
+            const rawCache = sessionStorage.getItem(cacheKey);
+            if (rawCache) {
+              const parsedCache = JSON.parse(rawCache) as {
+                fetchedAt: number;
+                data: GhLatestPayload | null;
+              };
+              if (Date.now() - parsedCache.fetchedAt < 30 * 60 * 1000 && parsedCache.data) {
+                ghData = parsedCache.data;
+              }
+            }
+          } catch {
+            // ignore sessionStorage errors
+          }
+
+          if (!ghData) {
+            const ghRes = await fetch(
+              `https://api.github.com/repos/${repo}/releases/latest`,
+              { headers: { Accept: 'application/vnd.github+json' } }
+            );
+            if (ghRes.ok) {
+              ghData = (await ghRes.json()) as GhLatestPayload;
+              try {
+                sessionStorage.setItem(
+                  cacheKey,
+                  JSON.stringify({ fetchedAt: Date.now(), data: ghData })
+                );
+              } catch {
+                // ignore quota errors
+              }
+            }
+          }
+
+          if (ghData) {
             if (ghData.tag_name) {
               nextMeta.version = ghData.tag_name.replace(/^v/, '');
             }
@@ -498,7 +530,9 @@ export function LandingDownloadPage() {
             >
               <Wallet size={18} strokeWidth={1.5} />
             </span>
-            <span className="text-base font-semibold tracking-normal truncate">مصروفات</span>
+            <span className="text-base font-semibold tracking-normal truncate">
+              <bdi dir="ltr">LifeRegonize</bdi>
+            </span>
           </div>
 
           <nav className="hidden md:flex items-center gap-6 text-sm text-[var(--text-secondary)]">
@@ -563,12 +597,12 @@ export function LandingDownloadPage() {
               </div>
 
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-medium leading-[1.3] text-[var(--text-primary)]">
-                دفتر مصروفات يومي يفهم الدارجة الجزائرية ويعمل دون اتصال
+                نظام ترتيب الحياة والمهام اليومية وحارس التكاليف
               </h1>
 
               <p className="text-base sm:text-lg leading-[1.75] text-[var(--text-secondary)] max-w-xl">
-                سجّل مصاريفك ومداخيلك بجملة طبيعية مثل «500 دج بنزين»، وتابع ميزانيتك، محافظك،
-                وخرجاتك الشهرية مباشرة على جهازك دون اشتراكات أو خوادم مدفوعة.
+                نظّم مهامك وعاداتك ومشاريعك وجلسات التركيز والميزانية بالدارجة الجزائرية والعربية
+                مباشرة على جهازك، مع طرفية سريعة <bdi dir="ltr" className="font-mono-num">npm run life</bdi> وحماية تكاليف صفرية.
               </p>
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
@@ -615,28 +649,28 @@ export function LandingDownloadPage() {
                         <Wallet size={16} strokeWidth={1.5} aria-hidden="true" />
                       </span>
                       <span className="text-sm font-semibold text-[var(--text-primary)]">
-                        مصروفات
+                        <bdi dir="ltr">LifeRegonize</bdi>
                       </span>
                     </div>
-                    <span className="text-xs text-[var(--text-muted)]">نوفمبر 2026</span>
+                    <span className="text-xs text-[var(--text-muted)]">ديسمبر 2026</span>
                   </div>
 
                   {/* Phone Body */}
                   <div className="p-4 space-y-4">
                     {/* Quick Darija Input Box */}
                     <div className="rounded-[10px] p-3 bg-[var(--bg-card)] border border-[var(--hairline-strong)] space-y-1.5">
-                      <div className="text-[11px] text-[var(--text-muted)]">إدخال سريع بالدارجة</div>
+                      <div className="text-[11px] text-[var(--text-muted)]">إدخال سريع للمهام والعادات</div>
                       <div className="text-sm font-medium text-[var(--text-primary)]">
-                        10 دج مية و 500 دج بنزين
+                        راجع الفاتورة غدوة !عاجل 30د #عمل
                       </div>
                     </div>
 
-                    {/* Monthly Budget RTL Progress */}
+                    {/* Daily Progress RTL */}
                     <div className="rounded-[12px] p-3.5 bg-[var(--bg-card)] border border-[var(--hairline)] space-y-2.5">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-xs text-[var(--text-secondary)]">ميزانية الشهر</span>
+                        <span className="text-xs text-[var(--text-secondary)]">إنجاز اليوم</span>
                         <span className="text-xs font-mono-num text-[var(--text-muted)]">
-                          14,500 / 40,000 دج
+                          6 / 8 مهام وعادات
                         </span>
                       </div>
                       <div
@@ -645,53 +679,47 @@ export function LandingDownloadPage() {
                       >
                         <div
                           className="h-full rounded-[4px] bg-[var(--accent)]"
-                          style={{ width: '36%' }}
+                          style={{ width: '75%' }}
                         />
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                        <span>المتبقي</span>
-                        <span className="font-mono-num text-[var(--accent)] font-medium">
-                          25,500 دج
+                        <span>حارس التكاليف</span>
+                        <span className="font-mono-num text-[var(--safe)] font-medium">
+                          $0 محلياً
                         </span>
                       </div>
                     </div>
 
-                    {/* Parsed Darija Entries */}
+                    {/* Parsed Life Entries */}
                     <div className="space-y-2">
-                      <div className="text-xs text-[var(--text-muted)]">آخر العمليات المسجلة</div>
+                      <div className="text-xs text-[var(--text-muted)]">أولويات اليوم</div>
 
                       <div className="rounded-[10px] p-3 bg-[var(--bg-card)] border border-[var(--hairline)] flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-[var(--text-primary)] truncate">
-                            ماء
+                            مراجعة عرض المشروع
                           </div>
                           <div className="text-xs text-[var(--text-muted)] truncate">
-                            مأكولات ومشروبات · 10 دج مية
+                            عاجل · 45 دقيقة · #عمل
                           </div>
                         </div>
-                        <bdi
-                          dir="ltr"
-                          className="text-sm font-mono-num font-medium text-[var(--negative)] shrink-0"
-                        >
-                          -10 دج
-                        </bdi>
+                        <span className="text-xs font-mono-num px-2 py-0.5 rounded bg-[var(--negative-soft)] text-[var(--negative)] shrink-0">
+                          عاجل
+                        </span>
                       </div>
 
                       <div className="rounded-[10px] p-3 bg-[var(--bg-card)] border border-[var(--hairline)] flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-[var(--text-primary)] truncate">
-                            بنزين
+                            قراءة 20 دقيقة
                           </div>
                           <div className="text-xs text-[var(--text-muted)] truncate">
-                            النقل والوقود · 500 دج بنزين
+                            عادة يومية · سلسلة 12 يوماً
                           </div>
                         </div>
-                        <bdi
-                          dir="ltr"
-                          className="text-sm font-mono-num font-medium text-[var(--negative)] shrink-0"
-                        >
-                          -500 دج
-                        </bdi>
+                        <span className="text-xs font-mono-num px-2 py-0.5 rounded bg-[var(--safe-soft)] text-[var(--safe)] shrink-0">
+                          مكتمل
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -701,7 +729,7 @@ export function LandingDownloadPage() {
           </div>
         </section>
 
-        {/* Live Interactive Darija Demo */}
+        {/* Live Interactive Darija Life Demo */}
         <section
           id="live-demo"
           className="border-t border-[var(--hairline)] bg-[var(--bg-page)] py-12 lg:py-16"
@@ -709,10 +737,10 @@ export function LandingDownloadPage() {
           <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-5">
             <div className="space-y-1.5 text-center">
               <h2 className="text-2xl sm:text-3xl font-medium text-[var(--text-primary)]">
-                جرّب المحلل الذكي بالدارجة مباشرة
+                جرّب محلل المهام والعادات بالدارجة مباشرة
               </h2>
               <p className="text-sm text-[var(--text-secondary)]">
-                اكتب أي مصروف أو دخل بطريقتك اليومية وشاهد كيف يفهمه مصروفات فوراً دون اتصال
+                اكتب مهمة أو عادة بالدارجة أو العربية أو الإنجليزية وشاهد التحليل الفوري دون اتصال
               </p>
             </div>
 
@@ -721,17 +749,17 @@ export function LandingDownloadPage() {
                 type="text"
                 value={demoInput}
                 onChange={(e) => setDemoInput(e.target.value)}
-                aria-label="جرّب جملة بالدارجة"
-                placeholder="مثال: 300 دج خبز وحليب و 2000 دج انترنت"
+                aria-label="جرّب جملة مهمة أو عادة بالدارجة"
+                placeholder="مثال: راجع عرض المشروع غدوة !عاجل 45د #عمل"
                 className="ledger-input w-full h-11 px-4 rounded-xl text-sm sm:text-base"
               />
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="text-[var(--text-muted)]">أمثلة سريعة:</span>
                 {[
-                  ['قهوة وبنزين', '250 دج قهوة و 1500 دج بنزين'],
-                  ['قضيان الدار وفاتورة النت', '3200 دج قضيان الدار و 2000 دج فاتورة النت'],
-                  ['راتب ومصاريف', 'دخلتلي 65000 دج راتب و 800 دج غداء'],
+                  ['مهمة عاجلة للعمل', 'راجع عرض المشروع غدوة !عاجل 45د #عمل'],
+                  ['عادة يومية صحية', 'كل يوم مشي 30د #صحة'],
+                  ['دراسة وتركيز', 'تحضير درس الخوارزميات اليوم !عالي 1س #دراسة'],
                 ].map(([label, text]) => (
                   <button
                     key={label}
@@ -744,52 +772,54 @@ export function LandingDownloadPage() {
                 ))}
               </div>
 
-              {demoParsed.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {demoParsed.map((item, idx) => (
-                    <div
-                      key={`${item.description}-${idx}`}
-                      className="p-3.5 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span
-                          className={`px-2 py-0.5 rounded-md ${
-                            item.type === 'income'
-                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                              : item.type === 'transfer'
-                                ? 'bg-[var(--bg-raised)] text-[var(--text-secondary)]'
-                                : 'bg-[var(--negative-soft)] text-[var(--negative)]'
-                          }`}
-                        >
-                          {item.type === 'income' ? 'دخل' : item.type === 'transfer' ? 'تحويل' : 'مصروف'}
-                        </span>
-                        <bdi dir="ltr" className="font-mono-num font-semibold text-[var(--text-primary)]">
-                          {item.amount !== null ? `${item.amount.toLocaleString('en-US')} دج` : '—'}
-                        </bdi>
-                      </div>
-                      <div className="text-sm font-medium text-[var(--text-primary)] truncate">
-                        {item.description}
-                      </div>
-                      <div className="text-xs text-[var(--text-muted)]">
-                        التصنيف: {item.categoryName || 'أخرى'}
-                      </div>
+              {demoParsed ? (
+                <div className="p-4 rounded-xl bg-[var(--bg-page)] border border-[var(--hairline)] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <div className="text-[var(--text-muted)]">النوع</div>
+                    <div className="font-medium text-[var(--accent)] mt-0.5">
+                      {demoParsed.kind === 'habit' ? 'عادة يومية' : 'مهمة'}
                     </div>
-                  ))}
+                  </div>
+                  <div>
+                    <div className="text-[var(--text-muted)]">العنوان المستخرج</div>
+                    <div className="font-medium text-[var(--text-primary)] mt-0.5 truncate">
+                      {demoParsed.title}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--text-muted)]">الأولوية / المجال</div>
+                    <div className="font-medium text-[var(--text-primary)] mt-0.5">
+                      {demoParsed.kind === 'habit' ? demoParsed.area : demoParsed.priority}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--text-muted)]">الموعد والمدة</div>
+                    <div className="font-mono-num tabular-nums text-[var(--text-primary)] mt-0.5">
+                      {demoParsed.dueDate || 'غير محدد'}
+                      {demoParsed.estimateMinutes ? ` · ${demoParsed.estimateMinutes} د` : ''}
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div className="text-center text-xs text-[var(--text-muted)] py-3">
-                  اكتب مبلغاً ووصفاً مثل «500 دج قهوة» لعرض التحليل الفوري
+                  اكتب مهمة أو عادة مثل «كل يوم قراءة 20د» لعرض التحليل الفوري
                 </div>
               )}
 
-              <div className="pt-2 flex justify-center">
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
                 <Link
                   href="/app"
                   className="ledger-btn-primary h-10 px-5 rounded-xl text-sm font-medium inline-flex items-center gap-2"
                 >
-                  <span>افتح التطبيق واحفظ مصاريفك</span>
+                  <span>افتح التطبيق وابدأ يومك</span>
                   <ArrowLeft size={16} strokeWidth={1.5} />
                 </Link>
+                <code
+                  dir="ltr"
+                  className="font-mono-num text-xs px-3 py-2 rounded-xl bg-[var(--bg-raised)] border border-[var(--hairline)] text-[var(--text-secondary)]"
+                >
+                  npm run life -- add &quot;{demoInput.slice(0, 28)}&quot;
+                </code>
               </div>
             </div>
           </div>
@@ -972,13 +1002,25 @@ export function LandingDownloadPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               <div className="ledger-card rounded-[14px] p-6 space-y-3">
                 <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
-                  <Scale size={18} strokeWidth={1.5} aria-hidden="true" />
+                  <ShieldCheck size={18} strokeWidth={1.5} aria-hidden="true" />
                 </div>
                 <h3 className="text-base font-medium text-[var(--text-primary)]">
-                  مجاني بالكامل (0 دج)
+                  حارس التكاليف (<bdi dir="ltr">Cost Guard</bdi>)
                 </h3>
                 <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
-                  لا توجد باقات مدفوعة أو حدود على عدد العمليات أو المحافظ. كل الميزات متاحة للجميع.
+                  مراقبة شفافة للتكاليف المحتملة ($0 مضمون محلياً) مع حاسبة رصيد Netlify ومنع المزامنة الصامتة.
+                </p>
+              </div>
+
+              <div className="ledger-card rounded-[14px] p-6 space-y-3">
+                <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
+                  <Terminal size={18} strokeWidth={1.5} aria-hidden="true" />
+                </div>
+                <h3 className="text-base font-medium text-[var(--text-primary)]">
+                  طرفية <bdi dir="ltr">CLI</bdi> و <bdi dir="ltr">Ctrl+K</bdi>
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
+                  أدر مهامك وعاداتك من الطرفية عبر <bdi dir="ltr" className="font-mono-num">npm run life</bdi> أو شريط الأوامر السريع داخل الويب.
                 </p>
               </div>
 
@@ -990,31 +1032,19 @@ export function LandingDownloadPage() {
                   ذكاء محلي للدارجة
                 </h3>
                 <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
-                  محرك لغوي محلي يفهم الدارجة الجزائرية والأرقام المركبة، مع دعم اختياري لنموذج Ollama على جهازك.
+                  تحليل فوري للمهام والعادات والمصاريف بالدارجة والعربية محلياً دون إرسال بياناتك للخارج.
                 </p>
               </div>
 
               <div className="ledger-card rounded-[14px] p-6 space-y-3">
                 <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
-                  <RefreshCw size={18} strokeWidth={1.5} aria-hidden="true" />
+                  <Wallet size={18} strokeWidth={1.5} aria-hidden="true" />
                 </div>
                 <h3 className="text-base font-medium text-[var(--text-primary)]">
-                  مزامنة بين الأجهزة دون تعقيد
+                  وحدة التوازن المالي المدمجة
                 </h3>
                 <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
-                  زامن بياناتك عبر حسابك أو الدخول بجوجل، أو عبر سلسلة مشفّرة من 24 كلمة بأسلوب Brave دون حساب.
-                </p>
-              </div>
-
-              <div className="ledger-card rounded-[14px] p-6 space-y-3">
-                <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-raised)] border border-[var(--hairline)] flex items-center justify-center text-[var(--accent)]">
-                  <FolderKanban size={18} strokeWidth={1.5} aria-hidden="true" />
-                </div>
-                <h3 className="text-base font-medium text-[var(--text-primary)]">
-                  الخرجات والميزانيات
-                </h3>
-                <p className="text-sm text-[var(--text-secondary)] leading-[1.65]">
-                  أدر محافظ الكاش والحسابات البريدية، وخصص ميزانيات مستقلة للخرجات والمصاريف الدورية.
+                  كامل نظام مصروفات للمحافظ والميزانيات والخرجات والديون والحصالة مدمج في مكان واحد.
                 </p>
               </div>
             </div>
@@ -1061,7 +1091,7 @@ export function LandingDownloadPage() {
 
       <footer className="border-t border-[var(--hairline)] py-8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[var(--text-muted)]">
-          <span>مصروفات — دفتر الحسابات اليومي بالدارجة الجزائرية</span>
+          <span>LifeRegonize — نظام ترتيب الحياة والمهام اليومية وحارس التكاليف</span>
           <span>رخصة MIT · 2026</span>
         </div>
       </footer>

@@ -5,7 +5,7 @@ export const AI_VARIANT: AIVariant =
 
 export const AI_ENABLED = AI_VARIANT === 'ai';
 
-export const APP_VERSION = '1.10.0';
+export const APP_VERSION = '2.0.0';
 
 const VARIANT_STORAGE_KEY = 'masrofat_ai_variant';
 

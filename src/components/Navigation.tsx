@@ -3,19 +3,28 @@
 import React from 'react';
 import {
   Bot,
-  Compass,
-  Landmark,
-  LayoutDashboard,
-  ListOrdered,
+  CalendarCheck2,
+  CheckSquare,
+  Flame,
+  FolderKanban,
   LogOut,
-  PieChart,
   Settings,
+  ShieldCheck,
+  Sparkles,
   Wallet,
 } from 'lucide-react';
 import { AI_ENABLED } from '../lib/variant';
 import type { User } from '../types';
 
-export type NavTab = 'dashboard' | 'assistant' | 'outings' | 'budgets' | 'debts' | 'ledger' | 'settings';
+export type NavTab =
+  | 'today'
+  | 'todo'
+  | 'habits'
+  | 'projects'
+  | 'cost-guard'
+  | 'finance'
+  | 'assistant'
+  | 'settings';
 
 const ALL_NAV_ITEMS: Array<{
   id: NavTab;
@@ -23,13 +32,14 @@ const ALL_NAV_ITEMS: Array<{
   shortLabel: string;
   icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
 }> = [
-  { id: 'dashboard', label: 'لوحة التحكم', shortLabel: 'الرئيسية', icon: LayoutDashboard },
+  { id: 'today', label: 'يومي', shortLabel: 'يومي', icon: CalendarCheck2 },
+  { id: 'todo', label: 'المهام', shortLabel: 'المهام', icon: CheckSquare },
+  { id: 'habits', label: 'العادات والتركيز', shortLabel: 'العادات', icon: Flame },
+  { id: 'projects', label: 'المشاريع', shortLabel: 'المشاريع', icon: FolderKanban },
+  { id: 'cost-guard', label: 'Cost Guard', shortLabel: 'التكاليف', icon: ShieldCheck },
+  { id: 'finance', label: 'التوازن المالي', shortLabel: 'المالية', icon: Wallet },
   { id: 'assistant', label: 'المساعد الذكي', shortLabel: 'المساعد', icon: Bot },
-  { id: 'outings', label: 'الخرجات', shortLabel: 'الخرجات', icon: Compass },
-  { id: 'budgets', label: 'الميزانيات والمتكررة', shortLabel: 'الميزانيات', icon: PieChart },
-  { id: 'debts', label: 'الديون والأهداف', shortLabel: 'الديون', icon: Landmark },
-  { id: 'ledger', label: 'سجل العمليات', shortLabel: 'السجل', icon: ListOrdered },
-  { id: 'settings', label: 'الإعدادات والمحافظ', shortLabel: 'الإعدادات', icon: Settings },
+  { id: 'settings', label: 'الإعدادات', shortLabel: 'الإعدادات', icon: Settings },
 ];
 
 export function getNavItems(aiEnabled: boolean) {
@@ -58,20 +68,20 @@ export function DesktopSidebar({
     <aside className="hidden md:flex md:flex-col md:w-[260px] md:shrink-0 md:sticky md:top-0 md:h-screen bg-[var(--bg-sidebar)] border-e border-[var(--hairline)] p-4">
       <div className="flex items-center gap-3 px-2 py-2 mb-6">
         <div className="w-9 h-9 rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] flex items-center justify-center shrink-0">
-          <Wallet size={18} strokeWidth={1.5} />
+          <Sparkles size={18} strokeWidth={1.5} />
         </div>
         <div className="min-w-0">
           <div className="text-base font-semibold text-[var(--text-primary)] leading-tight truncate">
-            مصروفات
+            <bdi dir="ltr">LifeRegonize</bdi>
           </div>
           <div className="text-xs text-[var(--text-muted)] truncate">
-            دفتر الحسابات اليومي
+            نظام ترتيب الحياة والمهام
           </div>
         </div>
       </div>
 
       <div className="text-xs text-[var(--text-muted)] px-2 mb-2">القائمة</div>
-      <nav className="flex-1 space-y-1" aria-label="التنقل الرئيسي">
+      <nav className="flex-1 space-y-1 overflow-y-auto" aria-label="التنقل الرئيسي">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -140,7 +150,7 @@ export function MobileBottomNav({
   const navItems = getNavItems(aiEnabled);
   return (
     <nav
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--bg-card)]/95 backdrop-blur-sm border-t border-[var(--hairline)] px-1 pt-1 pb-1 safe-bottom flex items-center justify-around"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--bg-card)]/95 backdrop-blur-sm border-t border-[var(--hairline)] px-1 pt-1 pb-1 safe-bottom flex items-center justify-between overflow-x-auto"
       aria-label="شريط التنقل السفلي"
     >
       {navItems.map((item) => {
@@ -151,7 +161,7 @@ export function MobileBottomNav({
             key={item.id}
             type="button"
             onClick={() => onSelectTab(item.id)}
-            className={`flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center gap-1 px-1 py-1.5 rounded-lg transition-colors ${
+            className={`flex-1 min-w-[52px] min-h-[48px] flex flex-col items-center justify-center gap-1 px-1 py-1.5 rounded-lg transition-colors ${
               active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
             }`}
           >

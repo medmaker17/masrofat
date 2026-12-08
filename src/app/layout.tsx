@@ -18,8 +18,8 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'مصروفات — دفتر الحسابات اليومي',
-  description: 'إدارة المصاريف والميزانيات والمحافظ بالدارجة الجزائرية والعربية مع دعم العمل دون اتصال',
+  title: 'LifeRegonize — نظام ترتيب الحياة والمهام اليومية',
+  description: 'تنظيم المهام والعادات والمشاريع والتركيز والمصاريف بالدارجة الجزائرية والعربية مع دعم العمل دون اتصال',
   manifest: '/manifest.json',
   icons: {
     icon: '/icon-192.png',
@@ -28,12 +28,12 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'مصروفات',
+    title: 'LifeRegonize',
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: '#15803d',
+  themeColor: '#b44c28',
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',

@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Sun,
+  Terminal,
   Wifi,
 } from 'lucide-react';
 import type { PeriodKey } from './format';
@@ -37,6 +38,7 @@ interface TopBarProps {
   onToggleUnitMode?: () => void;
   privacyHidden?: boolean;
   onTogglePrivacy?: () => void;
+  onOpenTerminal?: () => void;
 }
 
 const PERIOD_OPTIONS: Array<{ value: PeriodKey; label: string }> = [
@@ -69,6 +71,7 @@ export function TopBar({
   onToggleUnitMode,
   privacyHidden = false,
   onTogglePrivacy,
+  onOpenTerminal,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 safe-top bg-[var(--bg-page)]/95 backdrop-blur-sm border-b border-[var(--hairline)] px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3">
@@ -202,6 +205,20 @@ export function TopBar({
               <Moon size={18} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
             )}
           </button>
+
+          {onOpenTerminal && (
+            <button
+              type="button"
+              onClick={onOpenTerminal}
+              className="ledger-btn-secondary h-9 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium shrink-0"
+              aria-label="الطرفية السريعة"
+              title="الطرفية السريعة (Ctrl+K)"
+            >
+              <Terminal size={16} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
+              <span className="hidden md:inline">الطرفية</span>
+              <kbd className="kbd-cap hidden lg:inline-flex">Ctrl+K</kbd>
+            </button>
+          )}
 
           <button
             type="button"
