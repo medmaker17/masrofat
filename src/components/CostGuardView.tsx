@@ -227,7 +227,7 @@ export function CostGuardView() {
                 key={level}
                 type="button"
                 onClick={() => setRiskFilter(active ? 'all' : level)}
-                className="text-right rounded-xl p-3.5 border transition-colors"
+                className="text-start rounded-xl p-3.5 border transition-colors"
                 style={{
                   backgroundColor: active ? meta.bgVar : 'var(--bg-page)',
                   borderColor: active ? meta.colorVar : 'var(--hairline)',
@@ -461,14 +461,14 @@ export function CostGuardView() {
           <Search
             size={18}
             strokeWidth={1.5}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
+            className="absolute start-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
           />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="بحث في البنود والملفات..."
-            className="ledger-input w-full rounded-xl pr-10 pl-3 py-2 text-sm"
+            className="ledger-input w-full rounded-xl ps-10 pe-3 py-2 text-sm"
           />
         </div>
       </section>
