@@ -1,13 +1,17 @@
 {
   "name": "masrofat",
-  "version": "1.10.0",
+  "version": "2.0.0",
   "private": true,
+  "bin": {
+    "liferegonize": "./scripts/liferegonize-cli.mjs"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "life": "node scripts/liferegonize-cli.mjs"
   },
   "dependencies": {
     "@netlify/blobs": "^11.1.12",
