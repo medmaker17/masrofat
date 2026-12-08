@@ -127,7 +127,7 @@ describe('Wave 2 security & free iOS support', () => {
     expect(aiXml).toContain('com.apple.webClip.managed');
     expect(aiXml).toContain('<key>FullScreen</key>');
     expect(aiXml).toContain('<data>');
-    expect(aiXml).toContain('https://masrofat-dz.netlify.app/app/?variant=ai');
-    expect(liteXml).toContain('https://masrofat-dz.netlify.app/app/?variant=lite');
+    expect(aiXml).toContain('https://medmaker17.github.io/masrofat/app/?variant=ai');
+    expect(liteXml).toContain('https://medmaker17.github.io/masrofat/app/?variant=lite');
   });
 });

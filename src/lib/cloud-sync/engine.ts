@@ -8,7 +8,7 @@ import {
 } from '../local-runtime/vault';
 import { sealLocalSecret, unsealLocalSecret } from '../security/keystore';
 import { decryptSyncPayload, deriveChainKeys, encryptSyncPayload } from './chain';
-import { buildCloudUrl, CLOUD_URL } from './config';
+import { buildCloudUrl, isCloudSyncConfigured } from './config';
 import { isBrowserOnline } from './connectivity';
 
 const ACCOUNT_E2EE_KEY = 'masrofat_acct_e2ee_v1';
@@ -120,6 +120,9 @@ export async function cloudFetch(
   if (!isBrowserOnline()) {
     throw new Error('لا يوجد اتصال بالإنترنت — الميزات السحابية متوقفة حالياً');
   }
+  if (!isCloudSyncConfigured()) {
+    throw new Error('الوضع المحلي الكامل ($0) مفعّل — تم تعطيل الاتصال السحابي لحمايتك من أي تكلفة');
+  }
   const cfg = cfgOverride || (await localGetSyncConfig());
   const { headers: authHeaders } = await getAuthHeaders(cfg);
   const url = buildCloudUrl(path);
@@ -140,10 +143,10 @@ export async function syncNow(): Promise<CloudSyncResult> {
     if (!isBrowserOnline()) {
       return { pulled: 0, pushed: 0, error: 'دون اتصال بالإنترنت' };
     }
-    const cfg = await localGetSyncConfig();
-    if (!CLOUD_URL && typeof window !== 'undefined' && window.location.protocol === 'masrofat:') {
+    if (!isCloudSyncConfigured()) {
       return { pulled: 0, pushed: 0 };
     }
+    const cfg = await localGetSyncConfig();
     if (cfg.mode === 'off') {
       return { pulled: 0, pushed: 0 };
     }

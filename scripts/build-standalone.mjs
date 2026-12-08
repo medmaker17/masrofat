@@ -91,7 +91,7 @@ function runExportBuild(mode, targetDir, basePath = '', aiVariant = 'ai') {
     copyWllamaAssets(STAGE_DIR);
   }
 
-  const cloudUrl = (process.env.NEXT_PUBLIC_CLOUD_URL || 'https://masrofat-dz.netlify.app').trim();
+  const cloudUrl = (process.env.NEXT_PUBLIC_CLOUD_URL || '').trim();
   console.log(
     `\n[build-standalone] Building NEXT_PUBLIC_APP_MODE=${mode} NEXT_PUBLIC_AI_VARIANT=${aiVariant}${basePath ? ` basePath=${basePath}` : ''}...`
   );

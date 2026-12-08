@@ -1,4 +1,4 @@
-export const DEFAULT_CLOUD_URL = 'https://masrofat-dz.netlify.app';
+export const DEFAULT_CLOUD_URL = '';
 
 export const CLOUD_URL = (
   process.env.NEXT_PUBLIC_CLOUD_URL !== undefined

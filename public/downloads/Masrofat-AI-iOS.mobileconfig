@@ -75,11 +75,11 @@
 			<key>IsRemovable</key>
 			<true/>
 			<key>Label</key>
-			<string>مصروفات</string>
+			<string>LifeRegonize</string>
 			<key>PayloadDescription</key>
-			<string>يثبّت تطبيق مصروفات على الشاشة الرئيسية للآيفون بوضع ملء الشاشة والعمل دون اتصال.</string>
+			<string>يثبّت تطبيق LifeRegonize على الشاشة الرئيسية للآيفون بوضع ملء الشاشة والعمل دون اتصال.</string>
 			<key>PayloadDisplayName</key>
-			<string>مصروفات</string>
+			<string>LifeRegonize</string>
 			<key>PayloadIdentifier</key>
 			<string>dz.masrofat.app.ios.ai.webclip</string>
 			<key>PayloadType</key>
@@ -91,13 +91,13 @@
 			<key>Precomposed</key>
 			<true/>
 			<key>URL</key>
-			<string>https://masrofat-dz.netlify.app/app/?variant=ai</string>
+			<string>https://medmaker17.github.io/masrofat/app/?variant=ai</string>
 		</dict>
 	</array>
 	<key>PayloadDescription</key>
-	<string>يثبّت تطبيق مصروفات على الشاشة الرئيسية للآيفون بوضع ملء الشاشة والعمل دون اتصال.</string>
+	<string>يثبّت تطبيق LifeRegonize على الشاشة الرئيسية للآيفون بوضع ملء الشاشة والعمل دون اتصال.</string>
 	<key>PayloadDisplayName</key>
-		<string>مصروفات — تثبيت آيفون (مع الذكاء الاصطناعي)</string>
+		<string>LifeRegonize — تثبيت آيفون (مع الذكاء الاصطناعي)</string>
 	<key>PayloadIdentifier</key>
 	<string>dz.masrofat.app.ios.ai</string>
 	<key>PayloadOrganization</key>

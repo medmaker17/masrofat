@@ -102,18 +102,19 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
   {
     id: 'netlify-credit-billing',
     title: 'فوترة Netlify المعتمدة على الرصيد وإعادة الشحن التلقائي',
-    provider: 'Netlify',
+    provider: 'Netlify (معطّل افتراضياً)',
     category: 'hosting',
-    riskLevel: 'danger',
-    mitigationStatus: 'user_action_required',
-    currentCost: '$0/شهر (خطة Free — حد أقصى صارم 300 رصيد)',
-    potentialCost: 'Personal $9/شهر + $5 لكل 500 رصيد | Pro $20/شهر + $10 لكل 1,500 رصيد',
+    riskLevel: 'safe',
+    mitigationStatus: 'mitigated_in_code',
+    currentCost: '$0/شهر — معطّل بالكامل (التطبيق يعمل أوفلاين 100%)',
+    potentialCost: 'فقط إذا أعدت تفعيل السحابة وترقيت لخطة مدفوعة: Personal $9/شهر + $5 لكل 500 رصيد | Pro $20/شهر + $10 لكل 1,500 رصيد',
     planLimits:
       'Free: 300 رصيد/شهر (يتوقف الموقع عند 0 بدون رسوم). الأسعار: 15 رصيد/نشر إنتاج، 20 رصيد/GB نطاق ترددي، 2 رصيد/10 آلاف طلب، 10 رصيد/GB-ساعة حوسبة.',
     riskReason:
-      'الترقية إلى خطة Personal أو Pro تفعّل Auto-Recharge تلقائياً، مما قد يولّد رسوماً متكررة عند ارتفاع الاستهلاك أو تكرار النشر.',
+      'الترقية إلى خطة Personal أو Pro تفعّل Auto-Recharge اختيارياً، مما قد يولّد رسوماً عند ارتفاع الاستهلاك.',
     mitigationNote:
-      'أبقِ الحساب على خطة Free ذات السقف الصارم (0$ عند النفاد) ولا تُضف بطاقة دفع أو ترقّي الخطة إلا بقرار مقصود.',
+      'تم تعطيل خادم Netlify السحابي افتراضياً (DEFAULT_CLOUD_URL = "")، ويعمل التطبيق محلياً 100% بتكلفة $0 دون أي بطاقة دفع.',
+    codeRefs: ['src/lib/cloud-sync/config.ts', 'src/lib/cloud-sync/engine.ts'],
     sources: [
       { label: 'أسعار Netlify الرسمية', url: 'https://www.netlify.com/pricing/' },
       {
@@ -125,20 +126,22 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
   },
   {
     id: 'code-sync-polling-blobs',
-    title: 'نمط برمجي — مزامنة الخلفية الدورية وقراءة Blobs المتسلسلة',
-    provider: 'LifeRegonize + Netlify Functions',
+    title: 'نمط برمجي — المزامنة السحابية وقراءة Blobs',
+    provider: 'LifeRegonize (معطّل افتراضياً)',
     category: 'code_pattern',
-    riskLevel: 'danger',
+    riskLevel: 'safe',
     mitigationStatus: 'mitigated_in_code',
-    currentCost: '$0 (ضمن سقف 300 رصيد)',
-    potentialCost: 'استنزاف سريع للأرصدة وتوقف المزامنة عند 0 رصيد أو رسوم Auto-Recharge',
+    currentCost: '$0 — صفر طلبات سحابية (الوضع المحلي الكامل)',
+    potentialCost: 'صفر طالما الوضع المحلي الكامل مفعّل؛ السحابة معطّلة افتراضياً في engine.ts',
     planLimits:
-      'كل طلب دالة يستهلك 2 رصيد/10 آلاف طلب + 10 رصيد/GB-ساعة حوسبة؛ النشر المتكرر يستهلك 15 رصيد/نشر.',
+      'كل طلب دالة كان يستهلك 2 رصيد/10 آلاف طلب + 10 رصيد/GB-ساعة حوسبة؛ النشر المتكرر يستهلك 15 رصيد/نشر.',
     riskReason:
-      'المؤقت الدوري كل 60 ثانية في MasrofatApp.tsx مع حلقات store.get المتسلسلة (N+1) في دوال السحابة كان يضاعف زمن التنفيذ وعدد الطلبات.',
+      'المؤقت الدوري كل 60 ثانية وحلقات store.get المتسلسلة (N+1) كانت ترفع استهلاك Functions في حال تفعيل السحابة.',
     mitigationNote:
-      'تم التخفيف في v2.0 بمزامنة واعية لظهور التبويب ومُبطّأة زمنياً، مع تجميع قراءات Netlify Blobs عبر Promise.all بدفعات من 20 عنصراً.',
+      'تم تعطيل المزامنة السحابية افتراضياً في cloud-sync/config.ts وengine.ts، كما تم إزالة مؤقت 60 ثانية وتجميع قراءات Blobs عبر Promise.all.',
     codeRefs: [
+      'src/lib/cloud-sync/config.ts',
+      'src/lib/cloud-sync/engine.ts',
       'src/components/MasrofatApp.tsx',
       'netlify/functions/cloud-sync-pull.mts',
       'netlify/functions/cloud-devices.mts',
@@ -154,17 +157,17 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
   {
     id: 'code-large-binaries-bandwidth',
     title: 'نمط برمجي — استهلاك النطاق الترددي للملفات التنفيذية ونماذج GGUF (~1 GB)',
-    provider: 'Netlify CDN vs GitHub Releases',
+    provider: 'GitHub Releases (بدلاً من Netlify CDN)',
     category: 'code_pattern',
-    riskLevel: 'danger',
+    riskLevel: 'safe',
     mitigationStatus: 'mitigated_in_code',
     currentCost: '$0 (الملفات الكبيرة مستبعدة افتراضياً)',
-    potentialCost: '15 تحميلاً بحجم 1 GB تستهلك كامل رصيد Free (300 رصيد = 20 رصيد/GB)',
-    planLimits: '20 رصيد لكل 1 GB نطاق ترددي على Netlify.',
+    potentialCost: 'على Netlify فقط: 15 تحميلاً بحجم 1 GB تستهلك كامل رصيد Free (300 رصيد = 20 رصيد/GB)',
+    planLimits: '20 رصيد لكل 1 GB نطاق ترددي على Netlify؛ التحميل عبر GitHub Releases مجاني.',
     riskReason:
-      'تضمين ملفات APK أو EXE أو AppImage أو نماذج GGUF داخل مخرجات الموقع على Netlify يستنفد الرصيد فوراً عند التحميل.',
+      'تضمين ملفات APK أو EXE أو AppImage أو نماذج GGUF داخل مخرجات Netlify كان يستنفد الرصيد فوراً.',
     mitigationNote:
-      'تم تحصين scripts/build-standalone.mjs لمنع نسخ أي ملف أكبر من 5 MB إلى downloads/ إلا عند ضبط INCLUDE_WEBSITE_BINARIES=1 صراحةً، مع توجيه التحميلات إلى GitHub Releases.',
+      'تم تحصين scripts/build-standalone.mjs لمنع نسخ أي ملف أكبر من 5 MB إلى downloads/ إلا عند ضبط INCLUDE_WEBSITE_BINARIES=1، مع توجيه التحميلات إلى GitHub Releases.',
     codeRefs: ['scripts/build-standalone.mjs', 'src/components/LandingDownloadPage.tsx'],
     sources: [
       {
@@ -177,17 +180,17 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
   {
     id: 'apple-developer-program',
     title: 'برنامج Apple Developer لنشر تطبيق .ipa على App Store',
-    provider: 'Apple',
+    provider: 'Apple (غير مستخدم)',
     category: 'distribution',
-    riskLevel: 'danger',
+    riskLevel: 'safe',
     mitigationStatus: 'no_action_needed',
-    currentCost: '$0 (تثبيت iOS عبر ملف .mobileconfig PWA مجاناً)',
-    potentialCost: '$99/سنة بتجديد تلقائي سنوي عند النشر على App Store',
+    currentCost: '$0 (تثبيت iOS عبر ملف .mobileconfig PWA مجاناً على GitHub Pages)',
+    potentialCost: 'فقط إذا قررت مستقبلاً النشر على App Store: $99/سنة بتجديد تلقائي سنوي',
     planLimits: 'عضوية Apple Developer Program مدفوعة سنوياً ($99/سنة) ولازمة فقط لتوقيع .ipa الرسمي.',
     riskReason:
-      'رسوم سنوية متكررة وتجديد تلقائي إذا تم الاشتراك لنشر تطبيق iOS أصلي.',
+      'رسوم سنوية متكررة وتجديد تلقائي فقط إذا تم الاشتراك لنشر تطبيق iOS على App Store.',
     mitigationNote:
-      'لا حاجة للاشتراك حالياً؛ التطبيق متاح على iOS عبر PWA وملف التهيئة .mobileconfig بتكلفة $0.',
+      'غير مستخدمة؛ التثبيت على iOS يعمل مجاناً بتكلفة $0 عبر PWA وملف .mobileconfig على GitHub Pages.',
     sources: [
       {
         label: 'آلية عمل برنامج Apple Developer',
@@ -199,17 +202,17 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
   {
     id: 'netlify-identity-features',
     title: 'خدمة Netlify Identity وتخصيص البريد وسجلات التدقيق',
-    provider: 'Netlify',
+    provider: 'Netlify (معطّل افتراضياً)',
     category: 'auth',
-    riskLevel: 'warning',
-    mitigationStatus: 'no_action_needed',
-    currentCost: '$0 (عدد مستخدمين غير محدود)',
-    potentialCost: '$20/شهر (خطة Pro) عند طلب مرسل بريد مخصص أو قوالب أو Audit Logs',
-    planLimits: 'المصادقة الأساسية مجانية بدون حد للمستخدمين؛ المزايا المؤسسية تتطلب Pro ($20/شهر).',
+    riskLevel: 'safe',
+    mitigationStatus: 'mitigated_in_code',
+    currentCost: '$0 — معطّل بالكامل في الوضع المحلي',
+    potentialCost: 'فقط إذا أُعيد تفعيل السحابة وطُلبت مزايا Pro ($20/شهر) لمرسل بريد مخصص أو Audit Logs',
+    planLimits: 'المصادقة السحابية معطّلة افتراضياً؛ المصادقة المحلية وحساب الضيف تعمل محلياً بتكلفة $0.',
     riskReason:
-      'الاعتماد على مرسل بريد مخصص أو سجلات التدقيق المتقدمة في Netlify Identity يجبر على الترقية إلى Pro.',
+      'مزايا القوالب المخصصة وسجلات التدقيق في Netlify Identity تتطلب خطة Pro.',
     mitigationNote:
-      'استخدم الإعدادات الافتراضية المجانية أو Google OAuth 2.0 بدون تفعيل مزايا Pro.',
+      'التطبيق يعتمد على المصادقة المحلية المشفرة في IndexedDB دون استدعاء Netlify Identity.',
     sources: [
       {
         label: 'توثيق Netlify Identity',
@@ -220,19 +223,19 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
   },
   {
     id: 'netlify-blobs-limits',
-    title: 'حدود تخزين Netlify Blobs عبر الدوال',
-    provider: 'Netlify',
+    title: 'تخزين Netlify Blobs عبر الدوال',
+    provider: 'Netlify (معطّل افتراضياً)',
     category: 'storage',
-    riskLevel: 'warning',
+    riskLevel: 'safe',
     mitigationStatus: 'mitigated_in_code',
-    currentCost: '$0 (مشمول ضمن أرصدة الخطة المجانية)',
-    potentialCost: 'يُحتسب ضمن أرصدة الفريق عبر استهلاك Functions عند تجاوز السقف المجاني',
-    planLimits: '5 GB كحد أقصى للكائن الواحد، و2 KB للبيانات الوصفية (Metadata).',
+    currentCost: '$0 — معطّل بالكامل (التخزين محلي في IndexedDB)',
+    potentialCost: 'صفر في الوضع المحلي؛ يُحتسب في أرصدة Netlify فقط عند تفعيل السحابة',
+    planLimits: '5 GB max/object و2 KB metadata على Netlify؛ محلياً التخزين على جهازك بلا رسوم.',
     riskReason:
-      'الوصول المتكرر وغير المجمّع إلى Blobs يرفع زمن حوسبة Functions وطلبات الشبكة.',
+      'استدعاء Blobs عن بُعد يستهلك من حوسبة Functions.',
     mitigationNote:
-      'يتم تقليل الاستهلاك بتجميع القراءات في cloud-sync-pull.mts وcloud-devices.mts.',
-    codeRefs: ['netlify/functions/cloud-sync-pull.mts', 'netlify/functions/cloud-devices.mts'],
+      'تم إيقاف المزامنة السحابية افتراضياً، والتخزين يتم محلياً بالكامل مع نسخ احتياطي مشفّر (.masrofat.enc).',
+    codeRefs: ['src/lib/cloud-sync/config.ts', 'src/lib/cloud-sync/engine.ts'],
     sources: [
       {
         label: 'توثيق Netlify Blobs',
@@ -248,14 +251,14 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
     category: 'hosting',
     riskLevel: 'warning',
     mitigationStatus: 'mitigated_in_code',
-    currentCost: '$0',
-    potentialCost: 'توقّف التحديثات عند تجاوز حدود المعدل أو الحصة الشهرية للمستودعات الخاصة',
+    currentCost: '$0 (مجاني بدون بطاقة دفع)',
+    potentialCost: '$0 رسوم مالية على الخطة المجانية؛ التقييد تقني فقط (429 / 403) عند تجاوز الحدود',
     planLimits:
-      'Pages مجاني للمستودع العام: 100 GB/شهر (ناعم)، 1 GB حجم الموقع (صارم)، 10 عمليات بناء/ساعة (ناعم)، استخدام غير تجاري؛ REST API بدون توثيق: 60 طلب/ساعة لكل IP؛ المستودع الخاص (masrofat-admin): 2,000 دقيقة Actions/شهر مجاناً.',
+      'Pages مجاني للمستودع العام: 100 GB/شهر (ناعم)، 1 GB حجم الموقع (صارم)، 10 عمليات بناء/ساعة (ناعم)، استخدام شخصي/غير تجاري؛ REST API بدون توثيق: 60 طلب/ساعة لكل IP؛ المستودع الخاص: 2,000 دقيقة Actions/شهر مجاناً.',
     riskReason:
-      'تكرار استدعاء GitHub REST API من المتصفح قد يصطدم بحد 60 طلب/ساعة لكل IP، كما أن تشغيل Workflows ثقيلة على المستودع الخاص يستهلك دقائق Actions.',
+      'تجاوز الحدود التقنية لـ GitHub Pages أو معدل 60 طلب/ساعة للـ API يوقف الطلبات مؤقتاً، لكنه لا يفرض أي رسوم تلقائية على Free.',
     mitigationNote:
-      'تم تخزين استجابة API مؤقتاً لمدة 30 دقيقة في LandingDownloadPage.tsx؛ راقب دقائق Actions في المستودع الخاص masrofat-admin.',
+      'تم تحميل بيانات الإصدار من releases.json المحلي وتخزين API مؤقتاً لمدة 30 دقيقة في LandingDownloadPage.tsx.',
     codeRefs: ['src/components/LandingDownloadPage.tsx'],
     sources: [
       {
@@ -272,17 +275,17 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
   {
     id: 'ollama-local-vs-cloud',
     title: 'Ollama المحلي مقابل Ollama Cloud (:cloud)',
-    provider: 'Ollama',
+    provider: 'Ollama (محلي فقط — محظور سحابياً)',
     category: 'ai',
-    riskLevel: 'warning',
+    riskLevel: 'safe',
     mitigationStatus: 'mitigated_in_code',
     currentCost: '$0 (تشغيل محلي على 127.0.0.1:11434 برخصة MIT)',
-    potentialCost: 'دفع حسب الاستخدام (PAYG) أو Pro $20/شهر أو Max $100/شهر لنماذج :cloud',
-    planLimits: 'الخادم المحلي مجاني بلا حدود؛ نقاط النهاية السحابية أو وسوم :cloud تتطلب اشتراكاً أو رصيداً.',
+    potentialCost: 'صفر برمجياً — نقاط النهاية البعيدة ووسوم :cloud محظورة في الكود قبل أي اتصال شبكة',
+    planLimits: 'الخادم المحلي مجاني بلا حدود؛ نقاط النهاية السحابية أو وسوم :cloud مرفوضة تلقائياً في ollama-provider.ts.',
     riskReason:
-      'إرسال الطلبات إلى خادم بعيد أو اختيار نموذج بوسم :cloud يؤدي إلى استهلاك رصيد مدفوع.',
+      'إرسال الطلبات إلى خادم بعيد أو نموذج :cloud قد يستهلك رصيد Ollama Cloud ($20/$100/شهر).',
     mitigationNote:
-      'يوجد تحقق وحماية صريحة في ollama-provider.ts وAiPanel.tsx لتنبيه المستخدم ومنع التحويل السحابي غير المقصود.',
+      'تم حظر أي رابط غير محلي أو نموذج :cloud برمجياً داخل checkOllamaStatus وparseWithLocalAI وchatWithFinancialAI.',
     codeRefs: ['src/lib/ai/ollama-provider.ts', 'src/components/settings/AiPanel.tsx'],
     sources: [{ label: 'أسعار Ollama الرسمية', url: 'https://ollama.com/pricing' }],
     verifiedAt: COST_GUARD_VERIFIED_DATE,
@@ -290,17 +293,17 @@ export const COST_GUARD_ITEMS: CostGuardItem[] = [
   {
     id: 'google-play-console',
     title: 'حساب Google Play Developer لنشر تطبيق Android',
-    provider: 'Google Play',
+    provider: 'Google Play (غير مستخدم)',
     category: 'distribution',
-    riskLevel: 'warning',
+    riskLevel: 'safe',
     mitigationStatus: 'no_action_needed',
     currentCost: '$0 (التوزيع المباشر لملف APK عبر GitHub Releases)',
-    potentialCost: '$25 رسم تسجيل لمرة واحدة عند النشر على متجر Google Play',
+    potentialCost: 'فقط في حال اختيار النشر على Google Play مستقبلاً: $25 رسم تسجيل لمرة واحدة',
     planLimits: 'رسم تسجيل لمرة واحدة ($25) دون اشتراك سنوي.',
     riskReason:
-      'يتطلب دفع $25 لمرة واحدة فقط في حال الرغبة بنشر التطبيق رسمياً على Google Play.',
+      'يتطلب دفع $25 لمرة واحدة فقط إذا رغبت بالنشر على متجر Google Play.',
     mitigationNote:
-      'غير مطلوب حالياً مع التوزيع المباشر عبر GitHub Releases.',
+      'غير مطلوب؛ التوزيع يتم مجاناً عبر APK مباشر أو PWA.',
     sources: [
       {
         label: 'رسوم تسجيل Google Play Developer',

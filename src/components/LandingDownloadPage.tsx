@@ -359,9 +359,11 @@ export function LandingDownloadPage() {
         },
       };
 
+      let loadedLocalMeta = false;
       try {
         const res = await fetch(`${BASE_PATH}/downloads/releases.json`, { cache: 'no-store' });
         if (res.ok) {
+          loadedLocalMeta = true;
           const data = (await res.json()) as Partial<ReleasesMeta>;
           if (data.platforms) {
             const mergePlatform = (pid: PlatformId) => {
@@ -391,7 +393,7 @@ export function LandingDownloadPage() {
         // Fallback silently to local defaults
       }
 
-      if (repo) {
+      if (repo && !loadedLocalMeta) {
         try {
           interface GhLatestPayload {
             tag_name?: string;

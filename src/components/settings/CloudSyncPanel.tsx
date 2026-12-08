@@ -252,6 +252,27 @@ export function CloudSyncPanel({
 
   return (
     <div className="space-y-5">
+      {!isCloudSyncConfigured() && (
+        <section className="ledger-card rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CloudOff size={18} strokeWidth={1.5} className="text-[var(--safe)]" />
+              <h2 className="text-base font-medium text-[var(--text-primary)]">
+                وضع الأوفلاين الكامل ($0)
+              </h2>
+            </div>
+            <span className="text-xs px-2.5 py-1 rounded-md bg-[var(--safe-soft)] text-[var(--safe)] font-mono-num">
+              $0 · محلي 100%
+            </span>
+          </div>
+          <p className="text-sm text-[var(--text-secondary)]">
+            تم تعطيل الاتصال بالخوادم السحابية نهائياً لحمايتك من أي رسوم أو استهلاك أرصدة. جميع مهامك وعاداتك ومصاريفك محفوظة ومشفّرة محلياً على جهازك.
+          </p>
+          <p className="text-xs text-[var(--text-muted)]">
+            لنقل بياناتك بين الأجهزة مجاناً دون إنترنت، استخدم «نسخة احتياطية مشفّرة (.masrofat.enc)» من تبويب «النسخ والتنبيهات».
+          </p>
+        </section>
+      )}
       {isCloudSyncConfigured() && (
         <section className="ledger-card rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">

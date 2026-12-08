@@ -342,6 +342,8 @@ export function MasrofatApp() {
             await loadBootstrap();
           }
         }
+      } else if (!isCloudSyncConfigured()) {
+        setCloudSyncLabel('أوفلاين 100% ($0)');
       }
     })();
 

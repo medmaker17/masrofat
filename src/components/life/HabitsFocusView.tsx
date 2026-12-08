@@ -205,7 +205,7 @@ export function HabitsFocusView({
                   </div>
 
                   {/* 14-day heatmap cells */}
-                  <div className="grid grid-cols-14 gap-1">
+                  <div className="grid grid-cols-7 md:grid-cols-[repeat(14,minmax(0,1fr))] gap-1">
                     {last14Days.map((dayISO) => {
                       const checked = habit.completedDates.includes(dayISO);
                       const isToday = dayISO === todayISO;

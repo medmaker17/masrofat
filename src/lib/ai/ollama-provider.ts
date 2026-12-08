@@ -143,6 +143,18 @@ export async function checkOllamaStatus(
   customBaseUrl?: string
 ): Promise<OllamaStatus> {
   const { baseUrl, model: configuredModel } = getOllamaConfig(customBaseUrl);
+  const targetCheck = isPaidCloudOllamaTarget(baseUrl, preferredModel || configuredModel);
+  if (targetCheck.risky) {
+    return {
+      available: false,
+      baseUrl,
+      model: preferredModel || configuredModel,
+      configuredModel,
+      installedModels: [],
+      localEngineActive: true,
+      error: targetCheck.reason,
+    };
+  }
   const now = Date.now();
 
   if (
@@ -417,7 +429,7 @@ export async function parseWithLocalAI(
   }
 
   const status = await checkOllamaStatus(options.preferredModel, false, options.customBaseUrl);
-  if (!status.available || !status.model) {
+  if (!status.available || !status.model || isPaidCloudOllamaTarget(status.baseUrl, status.model).risky) {
     return {
       ...tier1Result,
       modelUsed: 'local-darija',
@@ -608,7 +620,7 @@ export async function chatWithFinancialAI(
   }
 
   const status = await checkOllamaStatus(options.preferredModel, false, options.customBaseUrl);
-  if (!status.available || !status.model) {
+  if (!status.available || !status.model || isPaidCloudOllamaTarget(status.baseUrl, status.model).risky) {
     return {
       reply: buildLocalFallbackChatReply(question, context),
       provider: 'local-darija',

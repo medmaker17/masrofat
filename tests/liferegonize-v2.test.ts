@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { computeHabitStreak, parseLifeInput } from '../src/lib/ai/life-parser';
-import { isPaidCloudOllamaTarget } from '../src/lib/ai/ollama-provider';
+import { checkOllamaStatus, isPaidCloudOllamaTarget } from '../src/lib/ai/ollama-provider';
+import { DEFAULT_CLOUD_URL, isCloudSyncConfigured } from '../src/lib/cloud-sync/config';
 import {
   COST_GUARD_ITEMS,
   COST_GUARD_VERIFIED_DATE,
@@ -145,9 +146,12 @@ describe('LifeRegonize v2.0 — Life OS, Cost Guard, Ollama Guard & Terminal CLI
     expect(restored?.focusSessions?.some((s) => s.minutes === 25)).toBe(true);
   });
 
-  it('Cost Guard audit data & Netlify credit estimator validate risk levels, verifiedAt, sources, and 300-credit cap', () => {
+  it('Cost Guard audit data & Netlify credit estimator validate zero active danger risks, verifiedAt, sources, and 300-credit cap', () => {
+    expect(DEFAULT_CLOUD_URL).toBe('');
+    expect(isCloudSyncConfigured()).toBe(false);
     expect(COST_GUARD_VERIFIED_DATE).toBe('2026-12-08');
     expect(COST_GUARD_ITEMS.length).toBeGreaterThan(5);
+    expect(COST_GUARD_ITEMS.filter((i) => i.riskLevel === 'danger')).toHaveLength(0);
 
     const validLevels = new Set(['danger', 'warning', 'safe', 'unknown']);
     for (const item of COST_GUARD_ITEMS) {
@@ -172,7 +176,7 @@ describe('LifeRegonize v2.0 — Life OS, Cost Guard, Ollama Guard & Terminal CLI
     expect(heavy.remainingFreeCredits).toBeLessThan(0);
   });
 
-  it('isPaidCloudOllamaTarget flags :cloud models and remote hosts while allowing local Ollama', () => {
+  it('isPaidCloudOllamaTarget flags :cloud models and remote hosts and hard-blocks fetch calls', async () => {
     expect(isPaidCloudOllamaTarget('http://127.0.0.1:11434', 'qwen2.5:3b')).toEqual({
       risky: false,
     });
@@ -185,6 +189,17 @@ describe('LifeRegonize v2.0 — Life OS, Cost Guard, Ollama Guard & Terminal CLI
     const remoteHost = isPaidCloudOllamaTarget('https://ollama.example.com', 'qwen2.5:3b');
     expect(remoteHost.risky).toBe(true);
     expect(remoteHost.reason).toBeTruthy();
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      const s1 = await checkOllamaStatus('qwen3:32b:cloud', true);
+      expect(s1.available).toBe(false);
+      const s2 = await checkOllamaStatus('qwen2.5:3b', true, 'https://ollama.example.com');
+      expect(s2.available).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('Terminal CLI (scripts/liferegonize-cli.mjs) runs add, today, done, habit, cost-guard, and export end-to-end', () => {
@@ -212,8 +227,9 @@ describe('LifeRegonize v2.0 — Life OS, Cost Guard, Ollama Guard & Terminal CLI
       const habitCheckOut = runCli(['habit', 'check', '1']);
       expect(habitCheckOut).toContain('قراءة');
 
-      const costGuardOut = runCli(['cost-guard', '--danger']);
-      expect(costGuardOut).toContain('DANGER');
+      const costGuardOut = runCli(['cost-guard']);
+      expect(costGuardOut).toContain('danger=0');
+      expect(costGuardOut).toContain('SAFE');
 
       const exportOut = runCli(['export', '-']);
       const exported = JSON.parse(exportOut);

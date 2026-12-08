@@ -190,14 +190,14 @@ export function CostGuardView() {
             </div>
             <div className="space-y-1">
               <h1 className="text-lg font-medium text-[var(--text-primary)]">
-                حارس التكلفة الصفرية — التدقيق المالي الموثّق
+                وضع الأوفلاين المجاني 100% ($0) — حارس التكاليف
               </h1>
               <p className="text-sm text-[var(--text-secondary)]">
                 التكلفة الفعلية الحالية للتشغيل هي{' '}
                 <span className="font-mono-num font-medium" style={{ color: 'var(--safe, var(--accent))' }}>
                   $0
                 </span>{' '}
-                بفضل السقف الصارم لخطة Netlify المجانية واستبعاد الملفات الكبيرة وحماية نقاط الذكاء الاصطناعي.
+                مع صفر مخاطر دفع نشطة: تم تعطيل الاتصال السحابي المدفوع وحظر نماذج :cloud السحابية واستبعاد الملفات الضخمة برمجياً.
               </p>
             </div>
           </div>

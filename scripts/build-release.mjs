@@ -49,7 +49,7 @@ function main() {
 
   // 1. Build standalone exports (out-app-ai, out-app-lite, dist-website)
   run('node', ['scripts/build-standalone.mjs'], ROOT, {
-    NEXT_PUBLIC_CLOUD_URL: 'https://masrofat-dz.netlify.app',
+    NEXT_PUBLIC_CLOUD_URL: '',
     NEXT_PUBLIC_GITHUB_REPO: 'medmaker17/masrofat',
     SKIP_WEBSITE_BINARIES: '1',
   });

@@ -75,11 +75,11 @@
 			<key>IsRemovable</key>
 			<true/>
 			<key>Label</key>
-			<string>مصروفات Lite</string>
+			<string>LifeRegonize Lite</string>
 			<key>PayloadDescription</key>
-			<string>يثبّت نسخة مصروفات الخفيفة على الشاشة الرئيسية للآيفون بوضع ملء الشاشة.</string>
+			<string>يثبّت نسخة LifeRegonize الخفيفة على الشاشة الرئيسية للآيفون بوضع ملء الشاشة.</string>
 			<key>PayloadDisplayName</key>
-			<string>مصروفات Lite</string>
+			<string>LifeRegonize Lite</string>
 			<key>PayloadIdentifier</key>
 			<string>dz.masrofat.app.ios.lite.webclip</string>
 			<key>PayloadType</key>
@@ -91,13 +91,13 @@
 			<key>Precomposed</key>
 			<true/>
 			<key>URL</key>
-			<string>https://masrofat-dz.netlify.app/app/?variant=lite</string>
+			<string>https://medmaker17.github.io/masrofat/app/?variant=lite</string>
 		</dict>
 	</array>
 	<key>PayloadDescription</key>
-	<string>يثبّت نسخة مصروفات الخفيفة على الشاشة الرئيسية للآيفون بوضع ملء الشاشة.</string>
+	<string>يثبّت نسخة LifeRegonize الخفيفة على الشاشة الرئيسية للآيفون بوضع ملء الشاشة.</string>
 	<key>PayloadDisplayName</key>
-		<string>مصروفات Lite — تثبيت آيفون (بدون ذكاء اصطناعي)</string>
+		<string>LifeRegonize Lite — تثبيت آيفون (بدون ذكاء اصطناعي)</string>
 	<key>PayloadIdentifier</key>
 	<string>dz.masrofat.app.ios.lite</string>
 	<key>PayloadOrganization</key>
