@@ -62,6 +62,47 @@ export interface FinancialChatReply {
 
 let cachedTags: { baseUrl: string; models: string[]; fetchedAt: number } | null = null;
 
+export function isPaidCloudOllamaTarget(
+  baseUrl?: string,
+  model?: string
+): { risky: boolean; reason?: string } {
+  if (model && model.toLowerCase().includes(':cloud')) {
+    return {
+      risky: true,
+      reason: `النموذج "${model}" يستخدم توجيهاً سحابياً (:cloud) وقد يترتب عنه استهلاك مدفوع`,
+    };
+  }
+
+  const trimmedUrl = baseUrl?.trim();
+  if (trimmedUrl) {
+    if (trimmedUrl.toLowerCase().startsWith('masrofat:')) {
+      return { risky: false };
+    }
+    try {
+      const parsed = new URL(trimmedUrl);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const host = parsed.hostname.toLowerCase();
+        const isLocal =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '::1' ||
+          host === '[::1]' ||
+          host === '0.0.0.0';
+        if (!isLocal) {
+          return {
+            risky: true,
+            reason: `عنوان Ollama الخارجي (${parsed.hostname}) قد يترتب عنه استهلاك سحابي مدفوع`,
+          };
+        }
+      }
+    } catch {
+      // Unparseable URL treated as non-remote unless explicitly HTTP(S)
+    }
+  }
+
+  return { risky: false };
+}
+
 export function getOllamaConfig(customBaseUrl?: string) {
   let baseUrl = (customBaseUrl || process.env.OLLAMA_BASE_URL || DEFAULT_OLLAMA_URL).trim();
   if (!customBaseUrl && typeof window !== 'undefined' && window.location.protocol === 'masrofat:') {

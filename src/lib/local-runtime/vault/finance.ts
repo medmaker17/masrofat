@@ -122,6 +122,19 @@ function computeBootstrap(vault: VaultState, user: StoredUser): BootstrapData {
     .filter((g) => g.userId === userId)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
+  const userTasks = vault.tasks
+    .filter((t) => t.userId === userId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const userHabits = vault.habits
+    .filter((h) => h.userId === userId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const userProjects = vault.projects
+    .filter((p) => p.userId === userId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const userFocusSessions = vault.focusSessions
+    .filter((f) => f.userId === userId)
+    .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+
   return {
     user: toPublicUser(user),
     categories: userCategories,
@@ -133,6 +146,10 @@ function computeBootstrap(vault: VaultState, user: StoredUser): BootstrapData {
     userCategoryRules: userRules,
     debts: userDebts,
     savingsGoals: userGoals,
+    tasks: userTasks,
+    habits: userHabits,
+    projects: userProjects,
+    focusSessions: userFocusSessions,
   };
 }
 

@@ -2,6 +2,7 @@ export type {
   CloudSyncConfig,
   DeletedRecord,
   LocalTransactionInput,
+  LocalVaultData,
   SyncEntityType,
   SyncRecord,
 } from './vault/types';
@@ -55,3 +56,21 @@ export {
   localSetSyncConfig,
   localSetSyncServerUrl,
 } from './vault/backup-sync';
+export {
+  localCreateHabit,
+  localCreateProject,
+  localCreateTask,
+  localDeleteFocusSession,
+  localDeleteHabit,
+  localDeleteProject,
+  localDeleteTask,
+  localLogFocusSession,
+  localToggleHabitDate,
+  localToggleTask,
+  localUpdateProject,
+  localUpdateTask,
+  type CreateHabitInput,
+  type CreateProjectInput,
+  type CreateTaskInput,
+  type LogFocusSessionInput,
+} from './vault/life';
