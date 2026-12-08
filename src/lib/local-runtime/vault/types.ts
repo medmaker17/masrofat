@@ -2,6 +2,10 @@ import type {
   Budget,
   Category,
   DebtItem,
+  FocusSession,
+  LifeHabit,
+  LifeProject,
+  LifeTask,
   Outing,
   RecurringExpense,
   SavingsGoal,
@@ -22,7 +26,11 @@ export type SyncEntityType =
   | 'recurring'
   | 'rule'
   | 'debt'
-  | 'goal';
+  | 'goal'
+  | 'task'
+  | 'habit'
+  | 'project'
+  | 'focus';
 
 export interface DeletedRecord {
   userId: string;
@@ -67,8 +75,14 @@ export interface VaultState {
   userCategoryRules: UserCategoryRule[];
   debts: DebtItem[];
   savingsGoals: SavingsGoal[];
+  tasks: LifeTask[];
+  habits: LifeHabit[];
+  projects: LifeProject[];
+  focusSessions: FocusSession[];
   deletedRecords: DeletedRecord[];
 }
+
+export type LocalVaultData = VaultState;
 
 export interface LocalTransactionInput {
   type: TransactionType;

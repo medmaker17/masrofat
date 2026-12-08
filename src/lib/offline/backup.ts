@@ -2,6 +2,10 @@ import type {
   Budget,
   Category,
   DebtItem,
+  FocusSession,
+  LifeHabit,
+  LifeProject,
+  LifeTask,
   Outing,
   RecurringExpense,
   SavingsGoal,
@@ -19,6 +23,10 @@ export interface BackupSnapshot extends OfflineSnapshot {
   exportedAt?: string;
   debts?: DebtItem[];
   savingsGoals?: SavingsGoal[];
+  tasks?: LifeTask[];
+  habits?: LifeHabit[];
+  projects?: LifeProject[];
+  focusSessions?: FocusSession[];
 }
 
 export interface ImportTransactionRow {
@@ -47,6 +55,10 @@ export interface ParsedImportData {
   recurringExpenses: Partial<RecurringExpense>[];
   debts: Partial<DebtItem>[];
   savingsGoals: Partial<SavingsGoal>[];
+  tasks?: Partial<LifeTask>[];
+  habits?: Partial<LifeHabit>[];
+  projects?: Partial<LifeProject>[];
+  focusSessions?: Partial<FocusSession>[];
 }
 
 export interface ImportValidationResult {
@@ -64,6 +76,10 @@ export interface ImportValidationResult {
     recurringExpenses: number;
     debts: number;
     savingsGoals: number;
+    tasks?: number;
+    habits?: number;
+    projects?: number;
+    focusSessions?: number;
   };
 }
 
@@ -99,6 +115,10 @@ function emptyImportSummary() {
     recurringExpenses: 0,
     debts: 0,
     savingsGoals: 0,
+    tasks: 0,
+    habits: 0,
+    projects: 0,
+    focusSessions: 0,
   };
 }
 
@@ -151,6 +171,10 @@ export function exportToJson(snapshot: BackupSnapshot): string {
     recurringExpenses: snapshot.recurringExpenses ?? [],
     ...(Array.isArray(snapshot.debts) ? { debts: snapshot.debts } : {}),
     ...(Array.isArray(snapshot.savingsGoals) ? { savingsGoals: snapshot.savingsGoals } : {}),
+    ...(Array.isArray(snapshot.tasks) ? { tasks: snapshot.tasks } : {}),
+    ...(Array.isArray(snapshot.habits) ? { habits: snapshot.habits } : {}),
+    ...(Array.isArray(snapshot.projects) ? { projects: snapshot.projects } : {}),
+    ...(Array.isArray(snapshot.focusSessions) ? { focusSessions: snapshot.focusSessions } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -334,6 +358,10 @@ function validateJsonImport(rawText: string): ImportValidationResult {
   const rawRecurring = Array.isArray(obj.recurringExpenses) ? obj.recurringExpenses : [];
   const rawDebts = Array.isArray(obj.debts) ? obj.debts : [];
   const rawSavingsGoals = Array.isArray(obj.savingsGoals) ? obj.savingsGoals : [];
+  const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
+  const rawHabits = Array.isArray(obj.habits) ? obj.habits : [];
+  const rawProjects = Array.isArray(obj.projects) ? obj.projects : [];
+  const rawFocusSessions = Array.isArray(obj.focusSessions) ? obj.focusSessions : [];
 
   if (
     rawTransactions.length === 0 &&
@@ -343,7 +371,11 @@ function validateJsonImport(rawText: string): ImportValidationResult {
     rawOutings.length === 0 &&
     rawRecurring.length === 0 &&
     rawDebts.length === 0 &&
-    rawSavingsGoals.length === 0
+    rawSavingsGoals.length === 0 &&
+    rawTasks.length === 0 &&
+    rawHabits.length === 0 &&
+    rawProjects.length === 0 &&
+    rawFocusSessions.length === 0
   ) {
     errors.push('الملف لا يحتوي على أي بيانات صالحة للاستيراد');
   }
@@ -507,6 +539,88 @@ function validateJsonImport(rawText: string): ImportValidationResult {
     });
   });
 
+  const validTasks: Partial<LifeTask>[] = rawTasks
+    .slice(0, MAX_IMPORT_ROWS)
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+    .map((row): Partial<LifeTask> => ({
+      ...(typeof row.id === 'string' && row.id.trim() ? { id: row.id.trim().slice(0, 200) } : {}),
+      title: typeof row.title === 'string' ? row.title.trim().slice(0, 500) : '',
+      notes: typeof row.notes === 'string' ? row.notes.slice(0, 2000) : null,
+      priority:
+        row.priority === 'urgent' || row.priority === 'high' || row.priority === 'medium' || row.priority === 'low'
+          ? row.priority
+          : 'medium',
+      quadrant:
+        row.quadrant === 'do_now' ||
+        row.quadrant === 'schedule' ||
+        row.quadrant === 'delegate' ||
+        row.quadrant === 'eliminate'
+          ? row.quadrant
+          : 'schedule',
+      status:
+        row.status === 'todo' || row.status === 'in_progress' || row.status === 'done'
+          ? row.status
+          : 'todo',
+      dueDate: isValidDateString(row.dueDate) ? row.dueDate.slice(0, 10) : null,
+      estimateMinutes:
+        typeof row.estimateMinutes === 'number' && Number.isFinite(row.estimateMinutes) && row.estimateMinutes > 0
+          ? Math.round(row.estimateMinutes)
+          : null,
+      projectId: typeof row.projectId === 'string' ? row.projectId.slice(0, 200) : null,
+      tags: Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === 'string') : [],
+      subtasks: Array.isArray(row.subtasks) ? (row.subtasks as LifeTask['subtasks']) : [],
+      completedAt: typeof row.completedAt === 'string' ? row.completedAt : null,
+    }))
+    .filter((t) => Boolean(t.title));
+
+  const validHabits: Partial<LifeHabit>[] = rawHabits
+    .slice(0, MAX_IMPORT_ROWS)
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+    .map((row) => ({
+      ...(typeof row.id === 'string' && row.id.trim() ? { id: row.id.trim().slice(0, 200) } : {}),
+      name: typeof row.name === 'string' ? row.name.trim().slice(0, 200) : '',
+      area: typeof row.area === 'string' && row.area.trim() ? row.area.trim().slice(0, 100) : 'عام',
+      targetPerWeek:
+        typeof row.targetPerWeek === 'number' && Number.isFinite(row.targetPerWeek)
+          ? Math.min(7, Math.max(1, Math.round(row.targetPerWeek)))
+          : 7,
+      completedDates: Array.isArray(row.completedDates)
+        ? row.completedDates.filter((d): d is string => isValidDateString(d)).map((d) => d.slice(0, 10))
+        : [],
+      color: typeof row.color === 'string' && row.color.trim() ? row.color.trim().slice(0, 50) : '#0ea5e9',
+    }))
+    .filter((h) => Boolean(h.name));
+
+  const validProjects: Partial<LifeProject>[] = rawProjects
+    .slice(0, MAX_IMPORT_ROWS)
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+    .map((row): Partial<LifeProject> => ({
+      ...(typeof row.id === 'string' && row.id.trim() ? { id: row.id.trim().slice(0, 200) } : {}),
+      name: typeof row.name === 'string' ? row.name.trim().slice(0, 200) : '',
+      area: typeof row.area === 'string' && row.area.trim() ? row.area.trim().slice(0, 100) : 'عام',
+      description: typeof row.description === 'string' ? row.description.slice(0, 1000) : null,
+      color: typeof row.color === 'string' && row.color.trim() ? row.color.trim().slice(0, 50) : '#6366f1',
+      status:
+        row.status === 'active' || row.status === 'paused' || row.status === 'completed'
+          ? row.status
+          : 'active',
+      dueDate: isValidDateString(row.dueDate) ? row.dueDate.slice(0, 10) : null,
+    }))
+    .filter((p) => Boolean(p.name));
+
+  const validFocusSessions: Partial<FocusSession>[] = rawFocusSessions
+    .slice(0, MAX_IMPORT_ROWS)
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+    .map((row) => ({
+      ...(typeof row.id === 'string' && row.id.trim() ? { id: row.id.trim().slice(0, 200) } : {}),
+      taskId: typeof row.taskId === 'string' ? row.taskId.slice(0, 200) : null,
+      taskTitle: typeof row.taskTitle === 'string' ? row.taskTitle.slice(0, 500) : null,
+      minutes: typeof row.minutes === 'number' && Number.isFinite(row.minutes) ? Math.round(row.minutes) : 0,
+      completedAt: typeof row.completedAt === 'string' ? row.completedAt : undefined,
+      date: isValidDateString(row.date) ? row.date.slice(0, 10) : undefined,
+    }))
+    .filter((f) => (f.minutes ?? 0) > 0);
+
   const data: ParsedImportData = {
     categories: rawCategories as Partial<Category>[],
     wallets: rawWallets as Partial<Wallet>[],
@@ -518,6 +632,10 @@ function validateJsonImport(rawText: string): ImportValidationResult {
       : [],
     debts: validDebts,
     savingsGoals: validSavingsGoals,
+    tasks: validTasks,
+    habits: validHabits,
+    projects: validProjects,
+    focusSessions: validFocusSessions,
   };
 
   return {
@@ -535,6 +653,10 @@ function validateJsonImport(rawText: string): ImportValidationResult {
       recurringExpenses: data.recurringExpenses.length,
       debts: validDebts.length,
       savingsGoals: validSavingsGoals.length,
+      tasks: validTasks.length,
+      habits: validHabits.length,
+      projects: validProjects.length,
+      focusSessions: validFocusSessions.length,
     },
   };
 }

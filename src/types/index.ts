@@ -6,7 +6,19 @@ export type TransactionSource = 'manual' | 'ai' | 'recurring' | 'import';
 export type OutingStatus = 'active' | 'completed';
 export type RecurringFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
 export type DebtDirection = 'owed_to_me' | 'owed_by_me';
-export type SyncEntity = 'transaction' | 'category' | 'wallet' | 'budget' | 'outing' | 'recurring' | 'debt' | 'goal';
+export type SyncEntity =
+  | 'transaction'
+  | 'category'
+  | 'wallet'
+  | 'budget'
+  | 'outing'
+  | 'recurring'
+  | 'debt'
+  | 'goal'
+  | 'task'
+  | 'habit'
+  | 'project'
+  | 'focus';
 export type SyncAction = 'create' | 'update' | 'delete';
 
 export interface User {
@@ -191,6 +203,68 @@ export interface SyncMutation {
   createdAt: string;
 }
 
+export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
+export type TaskQuadrant = 'do_now' | 'schedule' | 'delegate' | 'eliminate';
+
+export interface LifeSubtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface LifeTask {
+  id: string;
+  userId: string;
+  title: string;
+  notes?: string | null;
+  priority: TaskPriority;
+  quadrant: TaskQuadrant;
+  status: 'todo' | 'in_progress' | 'done';
+  dueDate?: string | null;
+  estimateMinutes?: number | null;
+  projectId?: string | null;
+  tags: string[];
+  subtasks: LifeSubtask[];
+  completedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LifeHabit {
+  id: string;
+  userId: string;
+  name: string;
+  area: string;
+  targetPerWeek: number;
+  completedDates: string[];
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LifeProject {
+  id: string;
+  userId: string;
+  name: string;
+  area: string;
+  description?: string | null;
+  color: string;
+  status: 'active' | 'paused' | 'completed';
+  dueDate?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FocusSession {
+  id: string;
+  userId: string;
+  taskId?: string | null;
+  taskTitle?: string | null;
+  minutes: number;
+  completedAt: string;
+  date: string;
+}
+
 export interface BootstrapData {
   user: User;
   categories: Category[];
@@ -202,4 +276,8 @@ export interface BootstrapData {
   userCategoryRules: UserCategoryRule[];
   debts?: DebtItem[];
   savingsGoals?: SavingsGoal[];
+  tasks?: LifeTask[];
+  habits?: LifeHabit[];
+  projects?: LifeProject[];
+  focusSessions?: FocusSession[];
 }

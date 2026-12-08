@@ -23,6 +23,10 @@ export function createEmptyVault(): VaultState {
     userCategoryRules: [],
     debts: [],
     savingsGoals: [],
+    tasks: [],
+    habits: [],
+    projects: [],
+    focusSessions: [],
     deletedRecords: [],
   };
 }
@@ -43,6 +47,10 @@ function normalizeVaultState(raw: Partial<VaultState> | undefined | null): Vault
     userCategoryRules: Array.isArray(raw.userCategoryRules) ? raw.userCategoryRules : [],
     debts: Array.isArray(raw.debts) ? raw.debts : [],
     savingsGoals: Array.isArray(raw.savingsGoals) ? raw.savingsGoals : [],
+    tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
+    habits: Array.isArray(raw.habits) ? raw.habits : [],
+    projects: Array.isArray(raw.projects) ? raw.projects : [],
+    focusSessions: Array.isArray(raw.focusSessions) ? raw.focusSessions : [],
     deletedRecords: Array.isArray(raw.deletedRecords) ? raw.deletedRecords : [],
   };
 }

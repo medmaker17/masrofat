@@ -85,6 +85,77 @@ export async function localImportBackup(rawText: string, format: 'json' | 'csv')
     });
   }
 
+  for (const row of result.data.projects || []) {
+    if (!row.name) continue;
+    if (row.id && vault.projects.some((p) => p.id === row.id && p.userId === user.id)) continue;
+    vault.projects.push({
+      id: row.id && !vault.projects.some((p) => p.id === row.id) ? row.id : makeId(),
+      userId: user.id,
+      name: row.name,
+      area: row.area || 'عام',
+      description: row.description ?? null,
+      color: row.color || '#6366f1',
+      status: row.status === 'paused' || row.status === 'completed' ? row.status : 'active',
+      dueDate: row.dueDate ?? null,
+      createdAt: row.createdAt || now,
+      updatedAt: row.updatedAt || now,
+    });
+  }
+
+  for (const row of result.data.tasks || []) {
+    if (!row.title) continue;
+    if (row.id && vault.tasks.some((t) => t.id === row.id && t.userId === user.id)) continue;
+    vault.tasks.push({
+      id: row.id && !vault.tasks.some((t) => t.id === row.id) ? row.id : makeId(),
+      userId: user.id,
+      title: row.title,
+      notes: row.notes ?? null,
+      priority: row.priority ?? 'medium',
+      quadrant: row.quadrant ?? 'schedule',
+      status: row.status === 'in_progress' || row.status === 'done' ? row.status : 'todo',
+      dueDate: row.dueDate ?? null,
+      estimateMinutes: row.estimateMinutes ?? null,
+      projectId: row.projectId ?? null,
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      subtasks: Array.isArray(row.subtasks) ? row.subtasks : [],
+      completedAt: row.completedAt ?? null,
+      createdAt: row.createdAt || now,
+      updatedAt: row.updatedAt || now,
+    });
+  }
+
+  for (const row of result.data.habits || []) {
+    if (!row.name) continue;
+    if (row.id && vault.habits.some((h) => h.id === row.id && h.userId === user.id)) continue;
+    vault.habits.push({
+      id: row.id && !vault.habits.some((h) => h.id === row.id) ? row.id : makeId(),
+      userId: user.id,
+      name: row.name,
+      area: row.area || 'عام',
+      targetPerWeek: Math.min(7, Math.max(1, Number(row.targetPerWeek) || 7)),
+      completedDates: Array.isArray(row.completedDates) ? row.completedDates : [],
+      color: row.color || '#0ea5e9',
+      createdAt: row.createdAt || now,
+      updatedAt: row.updatedAt || now,
+    });
+  }
+
+  for (const row of result.data.focusSessions || []) {
+    const minutes = Number(row.minutes);
+    if (!Number.isFinite(minutes) || minutes <= 0) continue;
+    if (row.id && vault.focusSessions.some((f) => f.id === row.id && f.userId === user.id)) continue;
+    const completedAt = row.completedAt || now;
+    vault.focusSessions.push({
+      id: row.id && !vault.focusSessions.some((f) => f.id === row.id) ? row.id : makeId(),
+      userId: user.id,
+      taskId: row.taskId ?? null,
+      taskTitle: row.taskTitle ?? null,
+      minutes,
+      completedAt,
+      date: row.date || completedAt.slice(0, 10),
+    });
+  }
+
   await writeVault(vault);
 }
 
@@ -128,10 +199,10 @@ export async function localExportSyncRecords(sinceIso: string | null): Promise<S
 
   const pushIfNewer = (
     entity: SyncEntityType,
-    item: { id: string; userId: string; createdAt?: string; updatedAt?: string }
+    item: { id: string; userId: string; createdAt?: string; updatedAt?: string; completedAt?: string | null }
   ) => {
     if (item.userId !== user.id) return;
-    const updatedAt = item.updatedAt || item.createdAt || '';
+    const updatedAt = item.updatedAt || item.createdAt || item.completedAt || '';
     if (!after || updatedAt > after) {
       out.push({
         entity,
@@ -151,6 +222,10 @@ export async function localExportSyncRecords(sinceIso: string | null): Promise<S
   for (const u of vault.userCategoryRules) pushIfNewer('rule', u);
   for (const d of vault.debts) pushIfNewer('debt', d);
   for (const g of vault.savingsGoals) pushIfNewer('goal', g);
+  for (const task of vault.tasks) pushIfNewer('task', task);
+  for (const habit of vault.habits) pushIfNewer('habit', habit);
+  for (const project of vault.projects) pushIfNewer('project', project);
+  for (const focus of vault.focusSessions) pushIfNewer('focus', focus);
 
   for (const d of vault.deletedRecords) {
     if (d.userId !== user.id) continue;
@@ -325,6 +400,19 @@ export async function localApplySyncRecords(records: SyncRecord[]): Promise<numb
         return vault.debts;
       case 'goal':
         return vault.savingsGoals;
+      case 'task':
+        return vault.tasks;
+      case 'habit':
+        return vault.habits;
+      case 'project':
+        return vault.projects;
+      case 'focus':
+        return vault.focusSessions as Array<{
+          id: string;
+          userId: string;
+          createdAt?: string;
+          updatedAt?: string;
+        }>;
     }
   };
 

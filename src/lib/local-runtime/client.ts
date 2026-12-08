@@ -51,3 +51,17 @@ export {
   setSyncServerUrl,
   syncPendingMutations,
 } from './client/backup';
+export {
+  createLifeHabit,
+  createLifeProject,
+  createLifeTask,
+  deleteFocusSession,
+  deleteLifeHabit,
+  deleteLifeProject,
+  deleteLifeTask,
+  logFocusSession,
+  toggleLifeHabitDate,
+  toggleLifeTask,
+  updateLifeProject,
+  updateLifeTask,
+} from './client/life';
