@@ -60,7 +60,10 @@ function copyFiltered(srcDir, destDir) {
   }
 }
 
+const MAX_WEBSITE_DOWNLOAD_BYTES = 5 * 1024 * 1024;
 const SKIP_WEBSITE_BINARIES = process.env.SKIP_WEBSITE_BINARIES === '1';
+const INCLUDE_WEBSITE_BINARIES =
+  process.env.INCLUDE_WEBSITE_BINARIES === '1' && !SKIP_WEBSITE_BINARIES;
 const WEBSITE_ONLY = process.argv.includes('--website-only');
 const WEBSITE_BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || '').replace(/\/+$/, '');
 
@@ -139,25 +142,49 @@ function main() {
     fs.writeFileSync(path.join(DIST_WEB_DIR, '.nojekyll'), '', 'utf8');
     console.log('[build-standalone] Wrote dist-website/.nojekyll');
 
-    // Copy public/downloads/* (or only releases.json when SKIP_WEBSITE_BINARIES=1)
+    // Copy public/downloads/* with default-safe 5 MB cap unless INCLUDE_WEBSITE_BINARIES=1
     const publicDownloads = path.join(ROOT, 'public', 'downloads');
     const distDownloads = path.join(DIST_WEB_DIR, 'downloads');
     if (fs.existsSync(publicDownloads)) {
-      fs.mkdirSync(distDownloads, { recursive: true });
-      if (SKIP_WEBSITE_BINARIES) {
-        for (const fileName of fs.readdirSync(publicDownloads)) {
-          if (fileName === 'releases.json' || fileName.endsWith('.mobileconfig')) {
-            fs.copyFileSync(
-              path.join(publicDownloads, fileName),
-              path.join(distDownloads, fileName)
-            );
+      const skippedLarge = [];
+      const copySafeDownloads = (srcDir, destDir) => {
+        fs.mkdirSync(destDir, { recursive: true });
+        for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+          const srcPath = path.join(srcDir, entry.name);
+          const destPath = path.join(destDir, entry.name);
+          if (entry.isDirectory()) {
+            if (!SKIP_WEBSITE_BINARIES) {
+              copySafeDownloads(srcPath, destPath);
+            }
+            continue;
           }
+          if (!entry.isFile()) continue;
+
+          const isMetadata =
+            entry.name === 'releases.json' || entry.name.endsWith('.mobileconfig');
+          if (SKIP_WEBSITE_BINARIES && !isMetadata) {
+            continue;
+          }
+
+          const sizeBytes = fs.statSync(srcPath).size;
+          if (!INCLUDE_WEBSITE_BINARIES && sizeBytes > MAX_WEBSITE_DOWNLOAD_BYTES) {
+            skippedLarge.push(`${path.relative(publicDownloads, srcPath)} (${(sizeBytes / (1024 * 1024)).toFixed(1)} MB)`);
+            continue;
+          }
+
+          fs.copyFileSync(srcPath, destPath);
         }
-        console.log('[build-standalone] Copied releases.json + *.mobileconfig -> dist-website/downloads/ (SKIP_WEBSITE_BINARIES=1)');
-      } else {
-        fs.cpSync(publicDownloads, distDownloads, { recursive: true });
-        console.log('[build-standalone] Copied public/downloads/ -> dist-website/downloads/');
+      };
+
+      copySafeDownloads(publicDownloads, distDownloads);
+      if (skippedLarge.length > 0) {
+        console.log(
+          `[build-standalone] Excluded >5 MB files from dist-website/downloads/ (set INCLUDE_WEBSITE_BINARIES=1 to override): ${skippedLarge.join(', ')}`
+        );
       }
+      console.log(
+        `[build-standalone] Copied safe assets -> dist-website/downloads/ (INCLUDE_WEBSITE_BINARIES=${INCLUDE_WEBSITE_BINARIES ? '1' : '0'})`
+      );
     }
   } finally {
     fs.rmSync(STAGE_DIR, { recursive: true, force: true });
