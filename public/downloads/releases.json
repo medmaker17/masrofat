@@ -1,32 +1,32 @@
 {
-  "version": "1.10.0",
-  "date": "2026-12-03",
+  "version": "2.0.0",
+  "date": "2026-12-09",
   "platforms": {
     "android": {
       "id": "android",
       "label": "Android",
       "extension": ".apk",
       "fileName": "Masrofat-AI-Android.apk",
-      "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Android.apk",
-      "sizeBytes": 1131752712,
-      "sizeFormatted": "1079.32 MB",
-      "sha256": "5213bf591978a583ebc478140232ba50e0c61cf4c6f0203c02ee729536384090",
+      "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-AI-Android.apk",
+      "sizeBytes": 1131822622,
+      "sizeFormatted": "1079.39 MB",
+      "sha256": "274d3683098865459f12ad67b01d622ab28f9a5f2d4b39f13be993efe127f7d1",
       "available": true,
       "variants": {
         "ai": {
           "fileName": "Masrofat-AI-Android.apk",
-          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Android.apk",
-          "sizeBytes": 1131752712,
-          "sizeFormatted": "1079.32 MB",
-          "sha256": "5213bf591978a583ebc478140232ba50e0c61cf4c6f0203c02ee729536384090",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-AI-Android.apk",
+          "sizeBytes": 1131822622,
+          "sizeFormatted": "1079.39 MB",
+          "sha256": "274d3683098865459f12ad67b01d622ab28f9a5f2d4b39f13be993efe127f7d1",
           "available": true
         },
         "lite": {
           "fileName": "Masrofat-Lite-Android.apk",
-          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-Lite-Android.apk",
-          "sizeBytes": 3595350,
-          "sizeFormatted": "3.43 MB",
-          "sha256": "98d60ebb3daf7a4c9f178e37331bd6b8d81ad94c4fc4ec6924f25310e1dc5447",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-Lite-Android.apk",
+          "sizeBytes": 3661164,
+          "sizeFormatted": "3.49 MB",
+          "sha256": "f4a563694a05b0f472cc6dfbc58283c03c89b92025e17ff609150c2404b4fba0",
           "available": true
         }
       }
@@ -36,26 +36,26 @@
       "label": "iOS / iPhone",
       "extension": ".mobileconfig",
       "fileName": "Masrofat-AI-iOS.mobileconfig",
-      "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-iOS.mobileconfig",
-      "sizeBytes": 6158,
+      "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-AI-iOS.mobileconfig",
+      "sizeBytes": 6154,
       "sizeFormatted": "0.01 MB",
-      "sha256": "8c404dad96bc751bfda3d4f27e418e6dab212bb47d0631c678394bb8e4b0b802",
+      "sha256": "b19c0cafa9e04874ea24de7256d712b05f6cc948324dfc80d02d77c01a3f1daf",
       "available": true,
       "variants": {
         "ai": {
           "fileName": "Masrofat-AI-iOS.mobileconfig",
-          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-iOS.mobileconfig",
-          "sizeBytes": 6158,
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-AI-iOS.mobileconfig",
+          "sizeBytes": 6154,
           "sizeFormatted": "0.01 MB",
-          "sha256": "8c404dad96bc751bfda3d4f27e418e6dab212bb47d0631c678394bb8e4b0b802",
+          "sha256": "b19c0cafa9e04874ea24de7256d712b05f6cc948324dfc80d02d77c01a3f1daf",
           "available": true
         },
         "lite": {
           "fileName": "Masrofat-Lite-iOS.mobileconfig",
-          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-Lite-iOS.mobileconfig",
-          "sizeBytes": 6139,
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-Lite-iOS.mobileconfig",
+          "sizeBytes": 6135,
           "sizeFormatted": "0.01 MB",
-          "sha256": "6019630c44ba1bdfb4f50d77307780741838da0ce61e4d44ee0f809e12e157fc",
+          "sha256": "75d6bb1a41da475b08164438db7e940e65562dfe4da1351dadc93c10ccfd2e98",
           "available": true
         }
       }
@@ -65,26 +65,26 @@
       "label": "Windows",
       "extension": ".exe",
       "fileName": "Masrofat-AI-Windows-Setup.exe",
-      "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Windows-Setup.exe",
-      "sizeBytes": 1219181052,
-      "sizeFormatted": "1162.70 MB",
-      "sha256": "0960d25940c5c2946e6bff93643c36668000bd9aae69152f9d11bf123ce52d26",
+      "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-AI-Windows-Setup.exe",
+      "sizeBytes": 1219148244,
+      "sizeFormatted": "1162.67 MB",
+      "sha256": "09a6bad71c788b7a3da8841e33dd43ebac04b4829433c65a99f7b5072dabf6d4",
       "available": true,
       "variants": {
         "ai": {
           "fileName": "Masrofat-AI-Windows-Setup.exe",
-          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Windows-Setup.exe",
-          "sizeBytes": 1219181052,
-          "sizeFormatted": "1162.70 MB",
-          "sha256": "0960d25940c5c2946e6bff93643c36668000bd9aae69152f9d11bf123ce52d26",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-AI-Windows-Setup.exe",
+          "sizeBytes": 1219148244,
+          "sizeFormatted": "1162.67 MB",
+          "sha256": "09a6bad71c788b7a3da8841e33dd43ebac04b4829433c65a99f7b5072dabf6d4",
           "available": true
         },
         "lite": {
           "fileName": "Masrofat-Lite-Windows-Portable.exe",
-          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-Lite-Windows-Portable.exe",
-          "sizeBytes": 110788034,
-          "sizeFormatted": "105.66 MB",
-          "sha256": "85f7fa89ebbc5a3ff89ee5ed9723fd81e054d21750ce81a9b81446154466c120",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-Lite-Windows-Portable.exe",
+          "sizeBytes": 110760747,
+          "sizeFormatted": "105.63 MB",
+          "sha256": "28a389e919834a52bdd803f75545ef10413e6a529f5750de040aae5ff04d0556",
           "available": true
         }
       }
@@ -94,26 +94,26 @@
       "label": "Linux",
       "extension": ".AppImage",
       "fileName": "Masrofat-AI-Linux.AppImage",
-      "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Linux.AppImage",
-      "sizeBytes": 1223884222,
-      "sizeFormatted": "1167.19 MB",
-      "sha256": "27d28ad3cfd6734ad6f8dd8b00fcb87ae275be9bf5a232a096fca8328e89374e",
+      "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-AI-Linux.AppImage",
+      "sizeBytes": 1223871484,
+      "sizeFormatted": "1167.17 MB",
+      "sha256": "d0642033df86a5987b037f9249aca11e9b207ade687b7307fedd6b499a10e639",
       "available": true,
       "variants": {
         "ai": {
           "fileName": "Masrofat-AI-Linux.AppImage",
-          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-AI-Linux.AppImage",
-          "sizeBytes": 1223884222,
-          "sizeFormatted": "1167.19 MB",
-          "sha256": "27d28ad3cfd6734ad6f8dd8b00fcb87ae275be9bf5a232a096fca8328e89374e",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-AI-Linux.AppImage",
+          "sizeBytes": 1223871484,
+          "sizeFormatted": "1167.17 MB",
+          "sha256": "d0642033df86a5987b037f9249aca11e9b207ade687b7307fedd6b499a10e639",
           "available": true
         },
         "lite": {
           "fileName": "Masrofat-Lite-Linux.AppImage",
-          "url": "https://github.com/medmaker17/masrofat/releases/download/v1.10.0/Masrofat-Lite-Linux.AppImage",
-          "sizeBytes": 126311587,
-          "sizeFormatted": "120.46 MB",
-          "sha256": "1c5fb81a305081e5b54a712e16fd68e728224f826fc200a13e4739450cf734fe",
+          "url": "https://github.com/medmaker17/masrofat/releases/download/v2.0.0/Masrofat-Lite-Linux.AppImage",
+          "sizeBytes": 126295327,
+          "sizeFormatted": "120.44 MB",
+          "sha256": "64ea4a83209809958f731b783da7806876fa251ecdb11950edf6d5a3969728aa",
           "available": true
         }
       }

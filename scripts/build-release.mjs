@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-const RELEASES_DIR = path.join(ROOT, 'releases-1.10');
+const RELEASES_DIR = path.join(ROOT, 'releases-2.0');
 const OUT_APP = path.join(ROOT, 'out-app');
 const OUT_APP_AI = path.join(ROOT, 'out-app-ai');
 const OUT_APP_LITE = path.join(ROOT, 'out-app-lite');
@@ -60,7 +60,7 @@ function main() {
   fs.cpSync(OUT_APP_LITE, OUT_APP, { recursive: true });
   run('npx', ['cap', 'sync', 'android'], ROOT);
   run('node', ['scripts/build-apk.mjs'], ROOT, {
-    MASROFAT_APK_OUT: 'releases-1.10/Masrofat-Lite-Android.apk',
+    MASROFAT_APK_OUT: 'releases-2.0/Masrofat-Lite-Android.apk',
   });
 
   // 3. Android AI APK (bundled Qwen2.5 1.5B GGUF)
@@ -69,7 +69,7 @@ function main() {
   copyOrLink(MODEL_SRC, path.join(OUT_APP, 'models', MODEL_FILE));
   run('npx', ['cap', 'sync', 'android'], ROOT);
   run('node', ['scripts/build-apk.mjs'], ROOT, {
-    MASROFAT_APK_OUT: 'releases-1.10/Masrofat-AI-Android.apk',
+    MASROFAT_APK_OUT: 'releases-2.0/Masrofat-AI-Android.apk',
   });
   fs.rmSync(path.join(OUT_APP, 'models'), { recursive: true, force: true });
   fs.rmSync(ANDROID_ASSETS_MODELS, { recursive: true, force: true });
@@ -78,14 +78,16 @@ function main() {
   fs.rmSync(DESKTOP_WEB, { recursive: true, force: true });
   fs.rmSync(path.join(DESKTOP_DIR, 'dist-lite'), { recursive: true, force: true });
   fs.cpSync(OUT_APP_LITE, DESKTOP_WEB, { recursive: true });
+  const linuxDistArg = fs.existsSync('/tmp/el-linux') ? ['-c.electronDist=/tmp/el-linux'] : [];
+  const winDistArg = fs.existsSync('/tmp/el-win') ? ['-c.electronDist=/tmp/el-win'] : [];
   run(
     'npx',
-    ['electron-builder', '--config', 'builder-lite.json', '--linux', 'AppImage', '-c.electronDist=/tmp/el-linux'],
+    ['electron-builder', '--config', 'builder-lite.json', '--linux', 'AppImage', ...linuxDistArg],
     DESKTOP_DIR
   );
   run(
     'npx',
-    ['electron-builder', '--config', 'builder-lite.json', '--win', 'portable', '-c.electronDist=/tmp/el-win'],
+    ['electron-builder', '--config', 'builder-lite.json', '--win', 'portable', ...winDistArg],
     DESKTOP_DIR
   );
   fs.copyFileSync(
@@ -103,12 +105,12 @@ function main() {
   fs.cpSync(OUT_APP_AI, DESKTOP_WEB, { recursive: true });
   run(
     'npx',
-    ['electron-builder', '--config', 'builder-ai.json', '--linux', 'AppImage', '-c.electronDist=/tmp/el-linux'],
+    ['electron-builder', '--config', 'builder-ai.json', '--linux', 'AppImage', ...linuxDistArg],
     DESKTOP_DIR
   );
   run(
     'npx',
-    ['electron-builder', '--config', 'builder-ai.json', '--win', 'nsis', '-c.electronDist=/tmp/el-win'],
+    ['electron-builder', '--config', 'builder-ai.json', '--win', 'nsis', ...winDistArg],
     DESKTOP_DIR
   );
   fs.copyFileSync(
@@ -126,14 +128,15 @@ function main() {
   fs.rmSync(path.join(DESKTOP_DIR, 'dist-ai'), { recursive: true, force: true });
 
   // 6. Generate releases.json & SHA256SUMS.txt
+  run('node', ['scripts/generate-ios-profiles.mjs'], ROOT);
   run('node', ['scripts/generate-releases-meta.mjs'], ROOT, {
-    RELEASES_DIR: 'releases-1.10',
+    RELEASES_DIR: 'releases-2.0',
   });
   execSync('sha256sum Masrofat-* > SHA256SUMS.txt', {
     cwd: RELEASES_DIR,
     stdio: 'inherit',
   });
-  console.log('\n[build-release] Done! Built all 6 v1.10.0 artifacts in releases-1.10/');
+  console.log('\n[build-release] Done! Built all v2.0.0 artifacts in releases-2.0/');
 }
 
 main();

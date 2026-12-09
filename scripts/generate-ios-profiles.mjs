@@ -4,7 +4,7 @@ import path from 'node:path';
 const ROOT = process.cwd();
 const ICON_PATH = path.join(ROOT, 'public', 'apple-touch-icon.png');
 const DOWNLOADS_DIR = path.join(ROOT, 'public', 'downloads');
-const RELEASES_DIR = path.join(ROOT, 'releases-1.10');
+const RELEASES_DIR = path.join(ROOT, 'releases-2.0');
 
 const PROFILES = [
   {

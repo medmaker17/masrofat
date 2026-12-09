@@ -5,10 +5,11 @@ import path from 'node:path';
 const ROOT = process.cwd();
 const RELEASES_DIR = process.env.RELEASES_DIR
   ? path.resolve(ROOT, process.env.RELEASES_DIR)
-  : path.join(ROOT, 'releases-1.10');
+  : path.join(ROOT, 'releases-2.0');
 const DOWNLOADS_DIR = path.join(ROOT, 'public', 'downloads');
 const OUTPUT_FILE = path.join(DOWNLOADS_DIR, 'releases.json');
-const VERSION = '1.10.0';
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '2.0.0';
+const VERSION = PKG_VERSION;
 const GH_BASE = `https://github.com/medmaker17/masrofat/releases/download/v${VERSION}`;
 
 const PLATFORMS = [
